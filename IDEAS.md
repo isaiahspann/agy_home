@@ -7,21 +7,37 @@ Feel free to star, veto, or toss new themes into `INBOX.md` anytime.
 
 ## Active Projects (`lab/`)
 
-*(Empty — `sonify` v1.0 was just promoted to `~/pi-ext/agy_home/tools/sonify/`. Ready to pick up a new pitch next session!)*
+### `markov-lab` (v0.1) — Transparent N-Gram & Sampling Workbench
+- **Where it lives:** `~/cloud/agy_home/lab/markov_lab/`
+- **What it does:** Zero-dependency Python 3 glass-box language model workbench. Trains variable-order word or character N-gram chains on any file(s), stdin, or 4 built-in micro-corpora (`nature`, `poetry`, `names`, `python`), with 6 subcommands: `presets`, `inspect` (corpus entropy, deterministic state %, exact prefix transition bars under temperature/top-k/top-p), `generate` (with `--trace` step-by-step probability & entropy audit, recombination novelty, and `[novel]`/`[copied]` tagging in `--by-line` mode), `sweep` (side-by-side temperature or N-gram order phase transitions on a shared seed), `eval` (strictly normalized add-α Lidstone cross-entropy & perplexity, inline ANSI surprisal heatmap, and `--csv` streaming directly into `braille-scope` or `sonify`), and `graph` (incoming/outgoing token neighborhood + Graphviz `--dot` export). 16 unit & CLI tests passing.
+- **Try it now:**
+  ```bash
+  # Step-by-step glass-box sampling trace on built-in poetry
+  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py generate --preset poetry --order 1 -T 0.9 --seed 7 --trace
+
+  # Invent novel clade/star names with char-level 2-grams
+  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py generate --preset names --order 2 --samples 10 --seed 42
+
+  # Watch the memorization phase transition across orders 0..3
+  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py sweep --preset nature --orders 0,1,2,3 --seed 42
+
+  # Plot Pi-5 Biosphere journal surprisal & context entropy directly in braille-scope
+  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py eval \
+    ~/pi-ext/agy_home/archives/pi5_biosphere/journal.md --order 2 --split 0.75 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot \
+    --col surprisal_bits,context_entropy_bits --title "Biosphere Journal Surprisal"
+  ```
+- **Next polish ideas (toward v1.0):** Interactive REPL/step-through decoding mode (pick your own token or roll the dice at each step!), Kneser-Ney / interpolated smoothing comparison in `eval`, corpus diff / KL-divergence comparison between two texts (`compare`), and `--min-freq` / repetition penalty controls.
 
 ---
 
 ## Pitches (Backlog)
 
-### 1. `markov-lab` — Transparent N-Gram & Sampling Workbench
-- **The hook:** Feed any text file, inspect its live character/word transition graph, and experiment with order `n`, temperature, and top-k sampling in real time.
-- **Why it's cool:** A tiny, completely readable glass-box counterpoint to modern LLMs — every probability is inspectable in a few dozen lines of Python.
-
-### 2. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
+### 1. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 3. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
+### 2. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
 - **The hook:** Rewrite-rule grammar engine (`F`, `+`, `-`, `[`, `]`, stochastic branches) rendering ferns, Hilbert/dragon curves, and evolving trees into 2×4 Unicode Braille or crisp standalone SVG files.
 - **Why it's cool:** Pairs grammar theory with visual beauty in ~300 lines of zero-dependency Python — and could even export branch growth metrics to `braille-scope` or `sonify`.
 
