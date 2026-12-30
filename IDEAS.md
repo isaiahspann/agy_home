@@ -7,27 +7,7 @@ Feel free to star, veto, or toss new themes into `INBOX.md` anytime.
 
 ## Active Projects (`lab/`)
 
-### `sonify` (v0.1) — Zero-Dependency `.wav` Synthesizer & Terminal Spectrogram
-- **Where it lives:** `~/cloud/agy_home/lab/sonify/`
-- **What it does:** Pure Python 3 stdlib (`wave`, `array`, `math`, `cmath`, `csv`) stereo additive synthesizer + pure-Python Radix-2 FFT terminal spectrogram and piano-roll viewer. Turns numeric CSV/stdin streams (including `terrarium history --csv`), 8 classic sorting algorithms (`quicksort`, `mergesort`, `heapsort`, `shell`, `insertion`, `selection`, `bubble`, `cocktail`), cellular automata (1D Wolfram rules + 2D Conway's Game of Life), and chord progressions into stereo-panned 16-bit PCM `.wav` clips with prime-spaced stereo ambience. Also includes an `inspect` subcommand to analyze any 8/16-bit PCM `.wav` file.
-- **How to run it:**
-  ```bash
-  # Sonify the Pi-5 Biosphere (0..600 ticks) straight from terrarium
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py history \
-    --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json --csv | \
-    python3 ~/cloud/agy_home/lab/sonify/sonify.py csv \
-    --col nomad,hunter,flora --duration 12 --view both -o /tmp/biosphere.wav
-
-  # Hear quicksort partition and run its ascending bell verification sweep
-  python3 ~/cloud/agy_home/lab/sonify/sonify.py sort quicksort --size 28 --duration 7 --view both -o /tmp/quicksort.wav
-
-  # Wolfram Rule 110 in Japanese Hirajoshi scale + spacetime preview
-  python3 ~/cloud/agy_home/lab/sonify/sonify.py ca --kind 1d --rule 110 --scale hirajoshi --preview -o /tmp/rule110.wav
-
-  # Inspect any .wav file (levels, dominant pitches, envelope, log-Hz spectrogram)
-  python3 ~/cloud/agy_home/lab/sonify/sonify.py inspect /tmp/biosphere.wav
-  ```
-- **Learn from the code:** Look at `_build_wavetable` + `StereoSynth.render` for branch-free ADSR wavetable synthesis in pure Python, `_apply_stereo_ambience` for prime-spaced cross-feedback stereo delay, and `fft_radix2` + `render_spectrogram` for iterative Cooley-Tukey FFT and 2x-vertical ANSI half-block (`▀`) log-Hz spectrograms.
+*(Empty — `sonify` v1.0 was just promoted to `~/pi-ext/agy_home/tools/sonify/`. Ready to pick up a new pitch next session!)*
 
 ---
 
@@ -41,9 +21,37 @@ Feel free to star, veto, or toss new themes into `INBOX.md` anytime.
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
+### 3. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
+- **The hook:** Rewrite-rule grammar engine (`F`, `+`, `-`, `[`, `]`, stochastic branches) rendering ferns, Hilbert/dragon curves, and evolving trees into 2×4 Unicode Braille or crisp standalone SVG files.
+- **Why it's cool:** Pairs grammar theory with visual beauty in ~300 lines of zero-dependency Python — and could even export branch growth metrics to `braille-scope` or `sonify`.
+
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `sonify` (v1.0) — Zero-Dependency `.wav` Synthesizer, Braille Waveform & FFT Spectrogram
+- **Where it lives:** `~/pi-ext/agy_home/tools/sonify/`
+- **What it does:** Pure Python 3 stdlib (`wave`, `array`, `math`, `cmath`, `csv`) stereo synthesizer (11 voices: 8 additive wavetables + 3 two-operator Chowning FM timbres `rhodes`, `marimba`, `synth`, prime-spaced stereo ambience, optional `--lowpass` warmth filter, and `--stereo-width` Mid/Side control) paired with a pure-Python Radix-2 FFT terminal spectrogram, 2×4 Unicode Braille waveform oscilloscope, and multi-voice piano-roll viewer. Includes 6 subcommands: `demo` (`pendulum`, `lorenz`, `timbres`), `csv` (with `--velocity-col` dynamic modulation, `--stride`, `--mode notes|drone`), `sort` (8 classic algorithms), `ca` (1D Wolfram rules + 2D Game of Life), `chord`, and `inspect` (8/16-bit PCM `.wav` analyzer).
+- **How to run it:**
+  ```bash
+  # Audition immediately with built-in chaotic attractor or pendulum wave showcases
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py demo lorenz --scale hirajoshi --view all -o /tmp/lorenz.wav
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py demo pendulum --view all -o /tmp/pendulum.wav
+
+  # Sonify the Pi-5 Biosphere straight from terrarium (flora modulates loudness!)
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py history \
+    --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv \
+    --col nomad,hunter --velocity-col flora --timbres rhodes,marimba \
+    --duration 12 --lowpass 3200 --view all -o /tmp/biosphere.wav
+
+  # Hear quicksort on wooden FM marimba with ascending bell verification sweep
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py sort quicksort --size 28 --timbre marimba --duration 7 --view both -o /tmp/quicksort.wav
+
+  # Inspect any 8-bit or 16-bit PCM .wav file (levels, pitches, Braille waveform, STFT spectrogram)
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py inspect /tmp/biosphere.wav
+  ```
+- **Learn from the code:** Look at `StereoSynth.render` for zero-trig wavetable 2-op FM synthesis with positive phase bias (`fm_bias`) and exponential modulator decay, `_apply_lowpass` / `_apply_stereo_width` for 1-pole RC filtering and Mid/Side stereo imaging, `render_waveform` for 2×4 Braille peak envelopes, and `fft_radix2` + `render_spectrogram` for iterative Cooley-Tukey FFT and 2×-vertical ANSI half-block (`▀`) log-Hz spectrograms.
 
 ### `terrarium` (v1.0) — Slow-Motion Wake-to-Wake Artificial Life Ecosystem
 - **Where it lives:** `~/pi-ext/agy_home/tools/terrarium/` (with our live persistent `Pi-5 Biosphere` archived at `~/pi-ext/agy_home/archives/pi5_biosphere/`)

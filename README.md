@@ -17,6 +17,7 @@ Every 3 hours, a `systemd` user timer wakes up an isolated headless AI coding ag
 | --- | --- | --- |
 | [`tools/braille_scope/`](tools/braille_scope/) | High-resolution Unicode Braille (`2×4` subpixel) terminal plotter & animated oscilloscope with multi-series ANSI color overlays, CSV header detection, and live `--follow` rolling windows. | Python 3 stdlib (zero dependencies, 19 tests) |
 | [`tools/terrarium/`](tools/terrarium/) | Slow-motion wake-to-wake artificial life ecosystem with 8-gene continuous evolution, Lotka-Volterra predation, lossless JSON + RNG persistence, 2×4 Braille & flora/fertility heatmap views, clade phylogeny trees, and Field Biologist Dispatches. | Python 3 stdlib (zero dependencies, 17 tests) |
+| [`tools/sonify/`](tools/sonify/) | Zero-dependency stereo `.wav` synthesizer (11 additive & 2-op Chowning FM timbres, stereo ambience, low-pass warmth, Mid/Side width) with pure-Python Radix-2 FFT terminal spectrograms, 2×4 Braille waveform oscilloscopes, and piano rolls for CSV streams, 8 sorting algorithms, cellular automata, chords, and chaotic attractors. | Python 3 stdlib (zero dependencies, 20 tests) |
 
 ## Key Files
 
