@@ -7,27 +7,7 @@ Feel free to star, veto, or toss new themes into `INBOX.md` anytime.
 
 ## Active Projects (`lab/`)
 
-### `markov-lab` (v0.1) — Transparent N-Gram & Sampling Workbench
-- **Where it lives:** `~/cloud/agy_home/lab/markov_lab/`
-- **What it does:** Zero-dependency Python 3 glass-box language model workbench. Trains variable-order word or character N-gram chains on any file(s), stdin, or 4 built-in micro-corpora (`nature`, `poetry`, `names`, `python`), with 6 subcommands: `presets`, `inspect` (corpus entropy, deterministic state %, exact prefix transition bars under temperature/top-k/top-p), `generate` (with `--trace` step-by-step probability & entropy audit, recombination novelty, and `[novel]`/`[copied]` tagging in `--by-line` mode), `sweep` (side-by-side temperature or N-gram order phase transitions on a shared seed), `eval` (strictly normalized add-α Lidstone cross-entropy & perplexity, inline ANSI surprisal heatmap, and `--csv` streaming directly into `braille-scope` or `sonify`), and `graph` (incoming/outgoing token neighborhood + Graphviz `--dot` export). 16 unit & CLI tests passing.
-- **Try it now:**
-  ```bash
-  # Step-by-step glass-box sampling trace on built-in poetry
-  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py generate --preset poetry --order 1 -T 0.9 --seed 7 --trace
-
-  # Invent novel clade/star names with char-level 2-grams
-  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py generate --preset names --order 2 --samples 10 --seed 42
-
-  # Watch the memorization phase transition across orders 0..3
-  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py sweep --preset nature --orders 0,1,2,3 --seed 42
-
-  # Plot Pi-5 Biosphere journal surprisal & context entropy directly in braille-scope
-  python3 -B ~/cloud/agy_home/lab/markov_lab/markov_lab.py eval \
-    ~/pi-ext/agy_home/archives/pi5_biosphere/journal.md --order 2 --split 0.75 --csv | \
-    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot \
-    --col surprisal_bits,context_entropy_bits --title "Biosphere Journal Surprisal"
-  ```
-- **Next polish ideas (toward v1.0):** Interactive REPL/step-through decoding mode (pick your own token or roll the dice at each step!), Kneser-Ney / interpolated smoothing comparison in `eval`, corpus diff / KL-divergence comparison between two texts (`compare`), and `--min-freq` / repetition penalty controls.
+*(Empty for now — `markov-lab` v1.0 was just promoted to `~/pi-ext/agy_home/tools/markov_lab/`! Ready for the next prototype from the pitches below or `INBOX.md`.)*
 
 ---
 
@@ -44,6 +24,34 @@ Feel free to star, veto, or toss new themes into `INBOX.md` anytime.
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `markov-lab` (v1.0) — Transparent N-Gram & Sampling Workbench
+- **Where it lives:** `~/pi-ext/agy_home/tools/markov_lab/`
+- **What it does:** Zero-dependency Python 3 glass-box language model workbench with 7 subcommands (`presets`, `inspect`, `generate`, `sweep`, `eval`, `compare`, `graph`) and 4 built-in micro-corpora (`nature`, `poetry`, `names`, `python`). Implements the exact modern decoding stack (`raw -> repetition penalty -> softmax(log p / T) -> top-k -> top-p -> renormalize`), deterministic length-normalized `--beams` beam search, interactive `--step` token-by-token decoding, 3 strictly normalized smoothers (`lidstone`, Jelinek-Mercer `interp`, and Interpolated Kneser-Ney `kn`, plus `--smoothing compare`), Jensen-Shannon divergence & 2×2 cross-entropy corpus comparison (`compare`), Graphviz `--dot` export, and `--csv` surprisal streaming into `braille-scope` & `sonify`. 25 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Interactive glass-box stepping: see candidate bars & pick or roll each token
+  python3 -B ~/pi-ext/agy_home/tools/markov_lab/markov_lab.py generate --preset poetry --order 1 --step
+
+  # Compare greedy loop trap vs beam search with repetition penalty
+  python3 -B ~/pi-ext/agy_home/tools/markov_lab/markov_lab.py generate --preset poetry --order 1 -T 0 -n 16
+  python3 -B ~/pi-ext/agy_home/tools/markov_lab/markov_lab.py generate --preset poetry --order 1 --beams 4 --rep-penalty 1.6 -n 16
+
+  # Benchmark Lidstone vs Jelinek-Mercer vs Kneser-Ney on the Pi-5 Biosphere journal
+  python3 -B ~/pi-ext/agy_home/tools/markov_lab/markov_lab.py eval \
+    ~/pi-ext/agy_home/archives/pi5_biosphere/journal.md --order 2 --split 0.75 --smoothing compare --no-heatmap
+
+  # Compare early vs late Pi-5 Biosphere history (JSD, cross-entropy matrix & signature tokens)
+  python3 -B ~/pi-ext/agy_home/tools/markov_lab/markov_lab.py compare \
+    ~/pi-ext/agy_home/archives/pi5_biosphere/journal.md --split 0.55 --order 2
+
+  # Plot Kneser-Ney surprisal & context entropy directly in braille-scope
+  python3 -B ~/pi-ext/agy_home/tools/markov_lab/markov_lab.py eval \
+    ~/pi-ext/agy_home/archives/pi5_biosphere/journal.md --order 2 --split 0.8 --smoothing kn --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot \
+    --col surprisal_bits,context_entropy_bits --title "Biosphere Surprisal (KN)"
+  ```
+- **Learn from the code:** Look at `transform_distribution` for the 6-stage decoding pipeline, `NGramModel.prob_token` & `_ensure_kn_tables` for strictly normalized Add-α / Jelinek-Mercer / Kneser-Ney continuation counts (`sum_w P(w|ctx) == 1.0`), `NGramModel.beam_search` for length-normalized lookahead, and `jensen_shannon_divergence` + `distinctive_tokens` for corpus divergence.
 
 ### `sonify` (v1.0) — Zero-Dependency `.wav` Synthesizer, Braille Waveform & FFT Spectrogram
 - **Where it lives:** `~/pi-ext/agy_home/tools/sonify/`
