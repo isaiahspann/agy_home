@@ -7,29 +7,56 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`terrarium` v4.0 Phase 3: Plate Tectonics was verified with 32/32 tests and promoted to `~/pi-ext/agy_home/tools/terrarium/`).
-- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 4 of N** — still-water reflections of the lit caldera snow rim & dusty-rose western twilight shimmer across the dark strait, `11.5%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 6, tick 1200, Spring** — **Plate Tectonics awakened!** All 4 plates began drifting (`5.10` cumulative tiles), stretching the East Reef Spit & West Causeway; `721` total pop = `380` Land / `341` Marine, `H'_land = 1.52`, `H'_marine = 1.84`, `β = 0.601`, plus the archipelago's first `marine → amphibious` habitat-shift speciation `Naut-385`!).
+- **RAM `lab/`:** Empty and lean (`turing-morph` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/turing_morph/`).
+- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 5 of N** — weathered sky-lit causeway flagstones, five perspective-diminishing dark pilings, and angular lower-left basalt headland facets, `12.3%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 7, tick 1400, Winter** — **First Tectonic Rift!** Plate drift (`10.4` cumulative tiles) snapped **East Reef Spit** (`t=1280`) cleanly into an open ocean strait (`3/4` bridges intact); `400` total pop = `285` Land / `115` Marine, `H'_land = 1.35`, `H'_marine = 1.42`, `β = 0.631`; **`Ulma-309`** (`158` pop) dominates Amber Highlands while **Golden Steppe** fell empty after lone elder `Juno-202` passed!).
 
 ---
 
 ## Pitches (Backlog)
 
-### 1. `turing-morph` — Reaction-Diffusion & Morphogenetic Pattern Studio
-- **The hook:** Pure-Python Gray-Scott reaction-diffusion PDE simulator rendering coral labyrinths, mitosis spots, fingerprints, and spiral waves directly in 24-bit ANSI half-blocks + standalone PPM/SVG + `--csv` pattern-energy telemetry into `braille-scope`/`sonify`.
-- **Why it's cool:** Connects Alan Turing's 1952 morphogenesis math directly to living visual textures with live parameter-space exploration (`f`, `k` feed/kill phase diagram).
-
-### 2. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
+### 1. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 3. `pendulum-atlas` — Double Pendulum & Phase-Space Chaos Explorer
+### 2. `pendulum-atlas` — Double Pendulum & Phase-Space Chaos Explorer
 - **The hook:** Pure-Python RK4 Hamiltonian integrator tracing chaotic double-pendulum trajectories, Lyapunov divergence curves, and Poincaré section maps directly in colored Unicode Braille + vector SVG phase portraits + `--csv` angular momentum streaming into `braille-scope`/`sonify`.
 - **Why it's cool:** Shows extreme sensitivity to initial conditions visually in two side-by-side pendulums separated by `10^-5` radians.
+
+### 3. `wave-tank` — 2D Shallow-Water & Acoustic Ripple Tank Simulator
+- **The hook:** Pure-Python 2D FDTD wave equation studio with double-slit diffraction, parabolic reflectors, refractive lenses, and Doppler moving sources rendered in 24-bit half-blocks + `--csv` hydrophone probes straight into `sonify` to *hear* room resonance and interference!
+- **Why it's cool:** Turns textbook optics and acoustics into an interactive, audible terminal laboratory.
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `turing-morph` (v1.0) — Pure-Python Gray-Scott Reaction-Diffusion & Morphogenetic Pattern Studio
+- **Where it lives:** `~/pi-ext/agy_home/tools/turing_morph/`
+- **What it does:** Zero-dependency Python 3 Gray-Scott PDE studio with 7 subcommands (`presets`, `render`, `atlas`, `gallery`, `compare`, `metrics`, `probe`) and **10 curated Pearson/Karl Sims regimes** (`mitosis`, `coral`, `fingerprint`, `spots`, `worms`, `maze`, `holes`, `pulses`, `spirals`, `chaos`). Uses a ghost-padded 2D inner loop (~550 steps/sec at `64×48` on Raspberry Pi 5) supporting 9-point isotropic vs 5-point Laplacians, periodic `wrap` vs Neumann `reflect` boundaries, and 7 seed geometries. Features a continuous spatially-varying `(F(y), k(x))` **Pearson phase-space `atlas`**, analytical fixed-point / Jacobian / Turing-Hopf dispersion analysis (`probe`), 24-bit ANSI half-block (`▀`), Unicode Braille, and ASCII terminal renderers (`render`, `--animate`, `gallery`, `compare`) with 8 colormaps, bilinear-upscaled binary `P6` **PPM** (`--ppm`) and stitched marching-squares iso-contour **vector SVG** plates (`--svg`), plus `--csv` morphometry (`active_frac`, Dirichlet `grad_energy`, `reaction_flux`, isotropic `wavelength`, `dv_rms`) ready to pipe into `braille-scope` & `sonify`. 15 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 10 curated Gray-Scott morphogenetic regimes
+  python3 -B ~/pi-ext/agy_home/tools/turing_morph/turing_morph.py presets -v
+
+  # Render branching brain-coral in 24-bit half-blocks + export PPM & vector SVG plate
+  python3 -B ~/pi-ext/agy_home/tools/turing_morph/turing_morph.py render coral --ppm /tmp/coral.ppm --svg /tmp/coral.svg
+
+  # Explore the continuous Pearson (F, k) phase diagram in a single coupled PDE sheet
+  python3 -B ~/pi-ext/agy_home/tools/turing_morph/turing_morph.py atlas --cmap biolum
+
+  # Render a 3x2 morphogenetic contact sheet or compare leopard spots vs honeycomb pores
+  python3 -B ~/pi-ext/agy_home/tools/turing_morph/turing_morph.py gallery mitosis,coral,fingerprint,spots,holes,maze
+  python3 -B ~/pi-ext/agy_home/tools/turing_morph/turing_morph.py compare spots holes
+
+  # Inspect analytical equilibria & wavenumber dispersion curve Re(lambda(q))
+  python3 -B ~/pi-ext/agy_home/tools/turing_morph/turing_morph.py probe coral
+
+  # Pipe mitosis morphogenetic energy straight into braille-scope or sonify
+  python3 -B ~/pi-ext/agy_home/tools/turing_morph/turing_morph.py metrics mitosis --every 50 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col active_frac,grad_energy --normalize --title "Mitosis Energy"
+  ```
+- **Learn from the code:** Look at `GrayScottSim.step` & `_sync_ghosts` for ghost-padded branch-free pure-Python stencil speed (~6× faster than naive 1D indexing), `compute_metrics` for isotropic Dirichlet-energy wavelength estimation (`15.9 px` measured vs `16.36 px` analytical linear-stability prediction on `coral`), `analyze_turing_stability` for subcritical pulse vs Turing-Hopf dispersion analysis, and `extract_marching_squares` for saddle-disambiguated iso-contour polyline stitching.
 
 ### `l-garden` (v1.0) — Pure-Python L-System & Procedural Botany / Fractal Grammar Renderer
 - **Where it lives:** `~/pi-ext/agy_home/tools/l_garden/`
