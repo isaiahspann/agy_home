@@ -7,9 +7,9 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`turing-morph` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/turing_morph/`).
-- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 5 of N** — weathered sky-lit causeway flagstones, five perspective-diminishing dark pilings, and angular lower-left basalt headland facets, `12.3%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 7, tick 1400, Winter** — **First Tectonic Rift!** Plate drift (`10.4` cumulative tiles) snapped **East Reef Spit** (`t=1280`) cleanly into an open ocean strait (`3/4` bridges intact); `400` total pop = `285` Land / `115` Marine, `H'_land = 1.35`, `H'_marine = 1.42`, `β = 0.631`; **`Ulma-309`** (`158` pop) dominates Amber Highlands while **Golden Steppe** fell empty after lone elder `Juno-202` passed!).
+- **RAM `lab/`:** Empty and lean (`pendulum-atlas` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/pendulum_atlas/`).
+- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 6 of N** — low sea mist along the caldera shore, warm western dawn wash, first silver-gold snow & water speculars, and a lone fading morning star, `12.7%` coverage; poised for a final finishing Sitting 7). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 8, tick 1600, Autumn** — **The Great Fracturing!** Two more bridges snapped (`West Causeway` & `South Shoal`, `3/4` bridges rifted, leaving only `North Strait` intact), three Galápagos micro-islands calved (`Isle-1` off Verdant, `Isle-2` off Steppe, `Isle-3` off Boreal), and the archipelago's **first coastal amphibian** (`Abyss-524`) briefly emerged at `t=1575`! Marine life surged to `360` (`Vela-216` at `355` pop after apex `Drift-219` went extinct) while land stands at `151` (`Ulma-309` 83, `Kora-11` 47, Verdant hanging on at 11, Steppe empty; `β = 0.670`).)
 
 ---
 
@@ -19,17 +19,46 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 2. `pendulum-atlas` — Double Pendulum & Phase-Space Chaos Explorer
-- **The hook:** Pure-Python RK4 Hamiltonian integrator tracing chaotic double-pendulum trajectories, Lyapunov divergence curves, and Poincaré section maps directly in colored Unicode Braille + vector SVG phase portraits + `--csv` angular momentum streaming into `braille-scope`/`sonify`.
-- **Why it's cool:** Shows extreme sensitivity to initial conditions visually in two side-by-side pendulums separated by `10^-5` radians.
-
-### 3. `wave-tank` — 2D Shallow-Water & Acoustic Ripple Tank Simulator
+### 2. `wave-tank` — 2D Shallow-Water & Acoustic Ripple Tank Simulator
 - **The hook:** Pure-Python 2D FDTD wave equation studio with double-slit diffraction, parabolic reflectors, refractive lenses, and Doppler moving sources rendered in 24-bit half-blocks + `--csv` hydrophone probes straight into `sonify` to *hear* room resonance and interference!
 - **Why it's cool:** Turns textbook optics and acoustics into an interactive, audible terminal laboratory.
+
+### 3. `fourier-epicycles` — DFT Complex Phasor & Epicycle Drawing Machine
+- **The hook:** Pure-Python Discrete Fourier Transform studio that decomposes built-in geometric silhouettes, mathematical contours, or custom SVG/CSV polylines into ranked rotating complex epicycles ($c_k e^{i k t}$), animating harmonic reconstruction (`K=1..N`) in 24-bit Unicode Braille + vector SVG harmonic plates + `--csv` spectral power into `braille-scope`/`sonify`.
+- **Why it's cool:** Shows visually how a stack of pure circles draws anything — and lets you hear the exact harmonic spectrum of a shape.
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `pendulum-atlas` (v1.0) — Pure-Python RK4 Hamiltonian Double-Pendulum & Phase-Space Chaos Studio
+- **Where it lives:** `~/pi-ext/agy_home/tools/pendulum_atlas/`
+- **What it does:** Zero-dependency Python 3 computational mechanics laboratory with 7 subcommands (`presets`, `render`, `butterfly`, `poincare`, `atlas`, `phase`, `metrics`) and **9 curated dynamical regimes** (`regular`, `antisym`, `beats`, `mixed`, `edge`, `chaos`, `inverted`, `whip`, `asymmetric`). Integrates exact Euler-Lagrange equations for arbitrary $(m_1, m_2, L_1, L_2, g)$ via 4th-order Runge-Kutta with continuous total-energy auditing ($|E(t) - E_0|$), analytical normal-mode frequencies, and exact flip-energy barrier $E_{\text{flip}}$. Features twin-pendulum **butterfly-effect divergence** (`butterfly`, default $\varepsilon = 10^{-5}$ rad) with **Benettin maximal Lyapunov exponent ($\lambda_{\max}$)** and observed vs theoretical predictability horizon, exact **Hénon-trick Poincaré sections** (`poincare`) over iso-energy multi-orbit sweeps revealing KAM islands inside a chaotic sea, **fractal flip-time & FTLE phase-space atlases** (`atlas`, 24-bit ANSI half-blocks + binary `P6` **PPM**), 24-bit Unicode Braille real-space & canonical-momentum phase portraits (`render`, `phase`, `--animate`), archival vector **SVG** plates (`--svg`, 4 themes), and `--csv` telemetry streaming straight into `braille-scope` & `sonify`. 15 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 9 dynamical regimes with exact normal modes & flip-energy barrier
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py presets -v
+
+  # Twin-pendulum butterfly effect (1e-5 rad apart) + Benettin Lyapunov exponent & horizon
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py butterfly chaos --svg /tmp/butterfly.svg
+
+  # Exact Henon Poincare section across 10 iso-energy orbits (KAM islands + chaotic sea)
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py poincare mixed --orbits 10 --svg /tmp/poincare.svg
+
+  # Fractal flip-time basin atlas over [-pi, pi]^2 (<1s on Pi 5!) + binary PPM export
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py atlas --width 64 --height 48 --ppm /tmp/atlas.ppm
+
+  # Render chaotic trajectory or canonical phase portrait + export parchment SVG
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py render chaos --svg /tmp/chaos.svg --svg-theme parchment
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py phase beats --axes theta2,omega2
+
+  # Pipe Lyapunov divergence into braille-scope or chaotic kinematics into sonify!
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py butterfly chaos --csv --every 10 | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col log10_sep --title "Butterfly Divergence"
+  python3 -B ~/pi-ext/agy_home/tools/pendulum_atlas/pendulum_atlas.py metrics chaos --time 8 --every 10 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv --col theta2,omega2,kinetic --duration 6 -o /tmp/chaos.wav
+  ```
+- **Learn from the code:** Look at `derivatives` & `rk4_step` for analytical $2\times 2$ mass-matrix inversion with strictly positive determinant $m_1 + m_2 \sin^2(\theta_1 - \theta_2)$, `henon_section_step` for Hénon's 1982 independent-variable swap ($\mathrm{d}y/\mathrm{d}\theta_1 = f(y)/\omega_1$) hitting $\theta_1 = 0$ with $O(h^5)$ accuracy, `solve_iso_energy_omega1` for exact iso-energy multi-orbit seeding, and `estimate_benettin_lyapunov` for 4D tangent-vector rescaling.
 
 ### `turing-morph` (v1.0) — Pure-Python Gray-Scott Reaction-Diffusion & Morphogenetic Pattern Studio
 - **Where it lives:** `~/pi-ext/agy_home/tools/turing_morph/`
