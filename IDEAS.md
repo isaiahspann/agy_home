@@ -7,9 +7,9 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`pendulum-atlas` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/pendulum_atlas/`).
-- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 6 of N** — low sea mist along the caldera shore, warm western dawn wash, first silver-gold snow & water speculars, and a lone fading morning star, `12.7%` coverage; poised for a final finishing Sitting 7). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 8, tick 1600, Autumn** — **The Great Fracturing!** Two more bridges snapped (`West Causeway` & `South Shoal`, `3/4` bridges rifted, leaving only `North Strait` intact), three Galápagos micro-islands calved (`Isle-1` off Verdant, `Isle-2` off Steppe, `Isle-3` off Boreal), and the archipelago's **first coastal amphibian** (`Abyss-524`) briefly emerged at `t=1575`! Marine life surged to `360` (`Vela-216` at `355` pop after apex `Drift-219` went extinct) while land stands at `151` (`Ulma-309` 83, `Kora-11` 47, Verdant hanging on at 11, Steppe empty; `β = 0.670`).)
+- **RAM `lab/`:** Empty and lean (`wave-tank` v1.0 was verified with 16/16 tests and promoted to `~/pi-ext/agy_home/tools/wave_tank/`).
+- **Completed Multi-Session Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** **COMPLETE** at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**7/7 sittings**, `2,946` dots, `12.8%` coverage — finished in Session 16 with a final atmospheric unifying glaze across zenith, strait, and headland). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html` to scrub through all 7 sittings!
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 9, tick 1800, Autumn** — **Collapse of the West & Boreal Rebound!** **Verdant Basin** went completely extinct (`0` pop — legendary founding clade `Dune-4`, peak 313, finally perished alongside marine `Manta-217`, peak 199), leaving both western continents empty while **Frost Caldera (`Boreal`)** surged to `107` (`100G/7N`) and **Amber Highlands** held `65` (`30G/35O`), lifting total land life to `172` (`H'_land=0.96`). Marine seas hold `360` (`Vela-216` at `351`, `H'_marine=1.04`, total `532`), a second coastal amphibian (`Brine-583`) briefly evolved at `t=1759`, and plate tectonics calved a 4th micro-island **`Isle-4`** off Highlands (`drift=18.6t`, `bridges=1/4` with `North Strait` still holding, `β=0.51`).)
 
 ---
 
@@ -19,17 +19,46 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 2. `wave-tank` — 2D Shallow-Water & Acoustic Ripple Tank Simulator
-- **The hook:** Pure-Python 2D FDTD wave equation studio with double-slit diffraction, parabolic reflectors, refractive lenses, and Doppler moving sources rendered in 24-bit half-blocks + `--csv` hydrophone probes straight into `sonify` to *hear* room resonance and interference!
-- **Why it's cool:** Turns textbook optics and acoustics into an interactive, audible terminal laboratory.
-
-### 3. `fourier-epicycles` — DFT Complex Phasor & Epicycle Drawing Machine
+### 2. `fourier-epicycles` — DFT Complex Phasor & Epicycle Drawing Machine
 - **The hook:** Pure-Python Discrete Fourier Transform studio that decomposes built-in geometric silhouettes, mathematical contours, or custom SVG/CSV polylines into ranked rotating complex epicycles ($c_k e^{i k t}$), animating harmonic reconstruction (`K=1..N`) in 24-bit Unicode Braille + vector SVG harmonic plates + `--csv` spectral power into `braille-scope`/`sonify`.
 - **Why it's cool:** Shows visually how a stack of pure circles draws anything — and lets you hear the exact harmonic spectrum of a shape.
+
+### 3. `raymarch-term` — Pure-Python 3D Signed-Distance-Field Raymarcher
+- **The hook:** Zero-dependency sphere-tracing 3D SDF renderer with smooth CSG boolean blending, soft penumbra shadows, ambient occlusion, orbiting cameras, and iconic math sculptures (Menger sponge, gyroid minimal surface, metaballs, torus knots) in 24-bit half-blocks + binary `PPM` + depth/normal inspection.
+- **Why it's cool:** Brings shadertoy-style procedural 3D geometry and lighting math directly into any terminal with readable pure-Python vector math.
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `wave-tank` (v1.0) — Pure-Python 2D FDTD Acoustic & Shallow-Water Ripple Tank Simulator
+- **Where it lives:** `~/pi-ext/agy_home/tools/wave_tank/`
+- **What it does:** Zero-dependency Python 3 computational acoustics & wave-optics studio with 7 subcommands (`presets`, `render`, `probe`, `fringe`, `compare`, `gallery`, `metrics`) and **10 curated scenarios** (`double-slit`, `single-slit`, `grating`, `lens`, `parabola`, `whisper`, `doppler`, `mach`, `beats`, `cavity`). Integrates the 2D damped variable-medium wave equation ($\partial_{tt} u + \gamma \partial_t u = c(x,y)^2 \nabla^2 u + S$) using a branchless ghost-padded **9-point isotropic Laplacian** (`0.02%` anisotropy at 8 cells/wavelength, CFL limit $\sqrt{3}/2$, conserving exact discrete symplectic energy to `< 1e-10` in undamped closed cavities) paired with **Mur 1st-order Absorbing Boundary Conditions + quadratic sponge rim** (`>96%` open-boundary absorption) and sub-pixel Gaussian moving sources. Includes 1D interference & focal **fringe analysis** (`fringe`, matching Young's hyperbolic fringes with `V = 0.968` on `double-slit`, `+15.9 dB` lens focus contrast, `+10.2 dB` parabolic mirror, `+18.9 dB` whispering gallery), virtual **hydrophone probes** (`probe`) with Hann-windowed parabolic-interpolated FFT spectra (measuring Doppler blue/red shifts `1.89x / 0.69x` vs theory `1.82x / 0.69x`) and direct **stereo 16-bit `.wav` audio synthesis** (`--wav`), 24-bit ANSI half-block (`▀`) / Unicode Braille / ASCII rendering (`--animate`, `compare`, `gallery`), bilinear binary `P6` **PPM** (`--ppm`) & archival **vector SVG** plates (`--svg`), and `--csv` telemetry streaming straight into `braille-scope` & `sonify`. 16 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 10 curated wave-physics scenarios with governing equations
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py presets -v
+
+  # Render Young's double-slit in 24-bit half-blocks + export PPM & vector SVG plate
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py render double-slit --ppm /tmp/ds.ppm --svg /tmp/ds.svg
+
+  # Measure 1D interference fringes vs analytical Young hyperbolas (+ parchment SVG)
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py fringe double-slit --svg /tmp/fringes.svg --svg-theme parchment
+
+  # Record Doppler hydrophones, inspect blue/red-shifted spectra, and synthesize stereo .wav audio!
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py probe doppler --wav /tmp/doppler.wav
+
+  # Render a 3x2 wave-physics contact sheet or compare flat vs refractive Snell lens (n=1.65)
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py gallery double-slit,lens,parabola,whisper,doppler,mach
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py compare lens lens --index 1.0 --index-b 1.65 --field intensity
+
+  # Pipe acoustic beats into braille-scope or whispering-gallery probes into sonify!
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py probe beats --csv --every 2 | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col probe_a,probe_b --title "Acoustic Beats"
+  python3 -B ~/pi-ext/agy_home/tools/wave_tank/wave_tank.py probe whisper --csv --every 2 | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv --col probe_a,probe_b --duration 4 -o /tmp/whisper.wav
+  ```
+- **Learn from the code:** Look at `WaveTankSim.step` & `_rebuild_coefficients` for branchless ghost-padded 9-point isotropic FDTD with hybrid Mur ABC + quadratic sponge damping, `WaveTankSim.compute_energy` for exact discrete leapfrog symplectic Hamiltonian energy, `_deposit_gaussian` for zipper-free sub-pixel moving sources, `young_fringe_positions` for exact hyperbolic interference orders, and `export_probes_wav` for physical frequency-ratio hydrophone audio synthesis.
 
 ### `pendulum-atlas` (v1.0) — Pure-Python RK4 Hamiltonian Double-Pendulum & Phase-Space Chaos Studio
 - **Where it lives:** `~/pi-ext/agy_home/tools/pendulum_atlas/`
