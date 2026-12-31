@@ -493,5 +493,153 @@ class TestCLI(unittest.TestCase):
             self.assertIn("WAVEFORM [silent.wav]", proc.stdout)
 
 
+class TestMidiAndFM1(unittest.TestCase):
+    def test_vlq_roundtrip_and_errors(self) -> None:
+        for val in (0, 1, 127, 128, 255, 16383, 16384, 2097151, 268435455):
+            enc = sonify._encode_vlq(val)
+            dec, pos = sonify._read_vlq(enc, 0, len(enc))
+            self.assertEqual(dec, val)
+            self.assertEqual(pos, len(enc))
+        with self.assertRaises(ValueError):
+            sonify._read_vlq(b"\x80", 0, 1)
+
+    def test_midi_write_parse_roundtrip(self) -> None:
+        orig = [
+            sonify.NoteEvent(start=0.0, duration=0.5, midi=60.0, velocity=0.8, timbre="rhodes", pan=-0.5, voice=0),
+            sonify.NoteEvent(start=0.5, duration=0.5, midi=64.0, velocity=0.7, timbre="rhodes", pan=-0.5, voice=0),
+            sonify.NoteEvent(start=0.25, duration=0.75, midi=48.0, velocity=0.9, timbre="bass", pan=0.4, voice=1),
+        ]
+        raw = sonify.write_midi_bytes(orig, bpm=120.0, title="roundtrip")
+        self.assertTrue(raw.startswith(b"MThd"))
+        song = sonify.parse_midi_bytes(raw)
+        self.assertEqual(song.smf_format, 1)
+        self.assertEqual(len(song.events), 3)
+        self.assertAlmostEqual(song.tempo_bpm_initial, 120.0, places=1)
+        pitches = sorted(int(round(e.midi)) for e in song.events)
+        self.assertEqual(pitches, [48, 60, 64])
+        timbres = {e.timbre for e in song.events}
+        self.assertIn("rhodes", timbres)
+        self.assertIn("bass", timbres)
+
+    def test_midi_running_status_tempo_sustain_pitchbend_drums(self) -> None:
+        import struct
+        tpqn = 480
+        body = bytearray()
+        # Tempo 120 BPM (500000 us) at tick 0 -> 1 beat = 0.5s
+        body += b"\x00\xFF\x51\x03" + struct.pack(">I", 500_000)[1:4]
+        # Program change ch0 -> 12 (marimba)
+        body += b"\x00\xC0\x0C"
+        # Sustain pedal DOWN (CC64 = 127) at tick 0
+        body += b"\x00\xB0\x40\x7F"
+        # Note On ch0 C4 (60) vel 100 at tick 0
+        body += b"\x00\x90\x3C\x64"
+        # Running status Note On ch0 E4 (64) vel 90 at tick 240 (0.25s)
+        body += sonify._encode_vlq(240) + b"\x40\x5A"
+        # Pitch bend UP +1 semitone (msb=0x60, lsb=0x00) at tick 240
+        body += b"\x00\xE0\x00\x60"
+        # Note Off C4 via Note-On vel=0 at tick 480 (0.5s) — held by sustain!
+        body += sonify._encode_vlq(240) + b"\x90\x3C\x00"
+        # Tempo slows to 60 BPM (1_000_000 us) at tick 480 -> next 480 ticks = 1.0s!
+        body += b"\x00\xFF\x51\x03" + struct.pack(">I", 1_000_000)[1:4]
+        # Channel 10 kick drum (note 36) at tick 480
+        body += b"\x00\x99\x24\x64"
+        # Sustain pedal UP at tick 960 (t = 0.5 + 1.0 = 1.5s)
+        body += sonify._encode_vlq(480) + b"\xB0\x40\x00"
+        # Note Off E4 at tick 960
+        body += b"\x00\x80\x40\x00"
+        body += b"\x00\xFF\x2F\x00"
+
+        smf = (
+            b"MThd" + struct.pack(">IHHH", 6, 0, 1, tpqn)
+            + b"MTrk" + struct.pack(">I", len(body)) + bytes(body)
+        )
+        song = sonify.parse_midi_bytes(smf)
+        self.assertEqual(song.smf_format, 0)
+        self.assertEqual(song.tempo_changes, 1)
+        self.assertEqual(len(song.events), 3)
+        c4 = [e for e in song.events if abs(e.midi - 60.0) < 0.1][0]
+        # Held by sustain pedal across the tempo change until t=1.5s
+        self.assertAlmostEqual(c4.duration, 1.5, places=2)
+        self.assertIsNotNone(c4.end_midi)
+        self.assertGreater(c4.end_midi, 60.8)
+        self.assertEqual(c4.timbre, "marimba")
+        # Channel 10 kick mapped to bass at t=0.5s
+        kick = [e for e in song.events if e.timbre == "bass"][0]
+        self.assertAlmostEqual(kick.start, 0.5, places=2)
+
+    def test_midi_demos_and_cli_options_and_pcm_stream(self) -> None:
+        script = os.path.join(SCRIPT_DIR, "sonify.py")
+        for preset in ("bach", "lofi", "fm_etude"):
+            raw = sonify.build_demo_midi_bytes(preset)
+            song = sonify.parse_midi_bytes(raw, tempo_scale=1.25, transpose=2, max_duration=3.0)
+            self.assertGreater(len(song.events), 5)
+            self.assertLessEqual(song.duration_s, 3.05)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mid_path = os.path.join(tmp, "demo.mid")
+            wav_path = os.path.join(tmp, "demo.wav")
+            # Save demo midi & render with per-channel timbre override
+            proc = subprocess.run(
+                [sys.executable, "-B", script, "midi", "--demo", "bach",
+                 "--save-demo-midi", mid_path, "--channel-timbres", "0:marimba,1:bass",
+                 "--max-duration", "2.0", "--rate", "8000", "--view", "none", "-o", wav_path],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertTrue(os.path.exists(mid_path))
+            self.assertTrue(os.path.exists(wav_path))
+            self.assertIn("ch0(marimba:", proc.stdout)
+
+            # Parse saved .mid file back and stream raw PCM16 to stdout
+            proc_pcm = subprocess.run(
+                [sys.executable, "-B", script, "midi", mid_path,
+                 "--max-duration", "0.8", "--rate", "8000", "--stdout-pcm"],
+                capture_output=True, check=False,
+            )
+            self.assertEqual(proc_pcm.returncode, 0, msg=proc_pcm.stderr.decode("utf-8", "replace"))
+            # 4 bytes per stereo 16-bit frame, > 0.8s * 8000 * 4 = 25600 bytes
+            self.assertEqual(len(proc_pcm.stdout) % 4, 0)
+            self.assertGreater(len(proc_pcm.stdout), 20000)
+            self.assertIn(b"Streamed", proc_pcm.stderr)
+
+            # Export .mid from chord subcommand via --midi-out
+            chord_mid = os.path.join(tmp, "chords.mid")
+            proc_ch = subprocess.run(
+                [sys.executable, "-B", script, "chord", "C3:maj7 A2:min7",
+                 "--midi-out", chord_mid, "--no-wav", "--view", "none", "--rate", "8000"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(proc_ch.returncode, 0, msg=proc_ch.stderr)
+            self.assertTrue(os.path.exists(chord_mid))
+            re_parsed = sonify.parse_midi_file(chord_mid)
+            self.assertEqual(len(re_parsed.events), 10)  # 2 chords x (4 voices + bass root)
+
+            # Test fm1 subcommand (--html and --spec)
+            html_path = os.path.join(tmp, "fm1_live.html")
+            proc_fm1 = subprocess.run(
+                [sys.executable, "-B", script, "fm1", "--html", html_path, "--spec"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(proc_fm1.returncode, 0, msg=proc_fm1.stderr)
+            self.assertTrue(os.path.exists(html_path))
+            self.assertIn('typedef struct', proc_fm1.stdout)
+            self.assertIn('"rhodes",', proc_fm1.stdout)
+            with open(html_path, "r", encoding="utf-8") as fh:
+                html_txt = fh.read()
+            self.assertIn("requestMIDIAccess", html_txt)
+            self.assertIn("FM1 LIVE SYNTH", html_txt)
+
+            # Reject invalid MIDI file cleanly with exit status 2
+            bad_mid = os.path.join(tmp, "bad.mid")
+            with open(bad_mid, "wb") as fh:
+                fh.write(b"NOT_A_MIDI_FILE_AT_ALL")
+            proc_bad = subprocess.run(
+                [sys.executable, "-B", script, "midi", bad_mid, "--no-wav"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(proc_bad.returncode, 2)
+            self.assertIn("error:", proc_bad.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

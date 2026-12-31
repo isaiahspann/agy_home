@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>FM1 Live — sonify v2.0 WebAudio Synth</title>
+<style>
+  :root {
+    --bg: #121417; --panel: #1b1f25; --border: #2c333d;
+    --ink: #e8edf2; --muted: #8b95a5; --amber: #f5a623; --cyan: #4cd4c0;
+    --white-key: #eceae4; --black-key: #1b1e23;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 14px; background: var(--bg); color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    user-select: none; -webkit-user-select: none;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .led { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.08em; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .status { font-size: 11px; color: var(--cyan); }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: #242a33; color: var(--ink); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 11px; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  button.active { background: var(--amber); color: #121417; border-color: var(--amber); font-weight: 700; }
+  button.toggle-on { background: var(--cyan); color: #121417; border-color: var(--cyan); font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 11px; color: var(--amber); letter-spacing: 0.12em; text-transform: uppercase; }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  .ctrl label span { color: var(--ink); }
+  input[type=range] { width: 100%; accent-color: var(--amber); }
+  canvas#scope {
+    width: 100%; height: 92px; background: #0c0e11; border: 1px solid var(--border);
+    border-radius: 8px; display: block;
+  }
+  .kbd-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .keyboard {
+    position: relative; height: 158px; display: flex; touch-action: none;
+    border-radius: 8px; overflow: hidden; border: 1px solid var(--border);
+  }
+  .wkey {
+    flex: 1; background: var(--white-key); border-right: 1px solid #bbb;
+    position: relative; display: flex; align-items: flex-end; justify-content: center;
+    padding-bottom: 8px; color: #555; font-size: 11px; cursor: pointer;
+  }
+  .wkey.down { background: #ffd384; color: #121417; }
+  .bkey {
+    position: absolute; top: 0; width: 4.4%; height: 60%; background: var(--black-key);
+    border: 1px solid #090a0c; border-radius: 0 0 5px 5px; z-index: 3;
+    color: #888; font-size: 9px; display: flex; align-items: flex-end; justify-content: center;
+    padding-bottom: 6px; cursor: pointer;
+  }
+  .bkey.down { background: var(--amber); color: #121417; }
+  pre#exportBox {
+    display: none; background: #0c0e11; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; font-size: 11px; overflow-x: auto; color: var(--cyan); margin: 0;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="led" id="led"></div>
+      <div>
+        <div class="title">FM1 LIVE SYNTH</div>
+        <div class="sub">sonify v2.0 &bull; 2-op Chowning FM &bull; iPad + Web MIDI + Pedal-Board Ready</div>
+      </div>
+    </div>
+    <div class="status" id="midiStatus">Audio idle (tap any key) &bull; MIDI: checking...</div>
+  </header>
+
+  <div class="card">
+    <h3>Presets (sonify.py TimbreSpec parity)</h3>
+    <div class="presets" id="presetBar"></div>
+  </div>
+
+  <canvas id="scope" width="900" height="140"></canvas>
+
+  <div class="grid">
+    <div class="card">
+      <h3>2-Op FM Engine</h3>
+      <div class="ctrl"><label>FM Ratio <span id="v_fmRatio">1.00</span></label><input id="fmRatio" type="range" min="0" max="8" step="0.25" value="1"></div>
+      <div class="ctrl"><label>FM Index (rad) <span id="v_fmIndex">1.85</span></label><input id="fmIndex" type="range" min="0" max="6" step="0.05" value="1.85"></div>
+      <div class="ctrl"><label>FM Decay (s) <span id="v_fmDecay">0.18</span></label><input id="fmDecay" type="range" min="0.01" max="2.0" step="0.01" value="0.18"></div>
+    </div>
+    <div class="card">
+      <h3>ADSR Envelope</h3>
+      <div class="ctrl"><label>Attack (s) <span id="v_attack">0.004</span></label><input id="attack" type="range" min="0.002" max="0.5" step="0.002" value="0.004"></div>
+      <div class="ctrl"><label>Decay (s) <span id="v_decay">0.42</span></label><input id="decay" type="range" min="0.02" max="1.5" step="0.01" value="0.42"></div>
+      <div class="ctrl"><label>Sustain <span id="v_sustain">0.30</span></label><input id="sustain" type="range" min="0.01" max="1.0" step="0.01" value="0.30"></div>
+      <div class="ctrl"><label>Release (s) <span id="v_release">0.28</span></label><input id="release" type="range" min="0.02" max="2.5" step="0.02" value="0.28"></div>
+    </div>
+    <div class="card">
+      <h3>Warmth &amp; Stereo Space</h3>
+      <div class="ctrl"><label>Low-Pass Hz <span id="v_lowpass">4800</span></label><input id="lowpass" type="range" min="300" max="12000" step="50" value="4800"></div>
+      <div class="ctrl"><label>Stereo Delay <span id="v_reverb">0.28</span></label><input id="reverb" type="range" min="0" max="0.85" step="0.02" value="0.28"></div>
+      <div class="ctrl"><label>Master Gain <span id="v_gain">0.65</span></label><input id="gain" type="range" min="0.05" max="1.0" step="0.01" value="0.65"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="kbd-bar">
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <button id="octDown">Oct -</button>
+        <span id="octLabel" style="font-size:12px; color:var(--amber);">Base: C3</span>
+        <button id="octUp">Oct +</button>
+        <button id="holdBtn">Hold / Drone: OFF</button>
+        <button id="panicBtn">Panic (All Off)</button>
+      </div>
+      <div style="display:flex; gap:6px;">
+        <button id="exportBtn">Export C99 / JSON Patch</button>
+      </div>
+    </div>
+    <div class="keyboard" id="keyboard"></div>
+    <div class="sub" style="margin-top:8px;">Keys: A W S E D F T G Y H U J K O L P ; &bull; Touch multi-key supported &bull; Plug in USB/BT MIDI anytime.</div>
+  </div>
+
+  <pre id="exportBox"></pre>
+</div>
+
+<script>
+const PRESETS = {
+  "pluck": {
+    "name": "pluck",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.45
+      ],
+      [
+        3,
+        0.25
+      ],
+      [
+        4,
+        0.14
+      ],
+      [
+        5,
+        0.07
+      ]
+    ],
+    "attack": 0.004,
+    "decay": 0.18,
+    "sustain": 0.15,
+    "release": 0.16,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "bell": {
+    "name": "bell",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.38
+      ],
+      [
+        3,
+        0.18
+      ],
+      [
+        5,
+        0.08
+      ]
+    ],
+    "attack": 0.003,
+    "decay": 0.35,
+    "sustain": 0.12,
+    "release": 0.32,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 2.756,
+    "inharmAmp": 0.28
+  },
+  "warm": {
+    "name": "warm",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.34
+      ],
+      [
+        3,
+        0.12
+      ],
+      [
+        4,
+        0.05
+      ]
+    ],
+    "attack": 0.035,
+    "decay": 0.15,
+    "sustain": 0.65,
+    "release": 0.22,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "sine": {
+    "name": "sine",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ]
+    ],
+    "attack": 0.012,
+    "decay": 0.1,
+    "sustain": 0.7,
+    "release": 0.14,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "organ": {
+    "name": "organ",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.5
+      ],
+      [
+        3,
+        0.33
+      ],
+      [
+        4,
+        0.22
+      ],
+      [
+        6,
+        0.12
+      ]
+    ],
+    "attack": 0.015,
+    "decay": 0.06,
+    "sustain": 0.8,
+    "release": 0.1,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "triangle": {
+    "name": "triangle",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        3,
+        -0.1111111111111111
+      ],
+      [
+        5,
+        0.04
+      ],
+      [
+        7,
+        -0.02040816326530612
+      ]
+    ],
+    "attack": 0.008,
+    "decay": 0.12,
+    "sustain": 0.55,
+    "release": 0.14,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "bass": {
+    "name": "bass",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.52
+      ],
+      [
+        3,
+        0.2
+      ],
+      [
+        4,
+        0.08
+      ]
+    ],
+    "attack": 0.01,
+    "decay": 0.2,
+    "sustain": 0.5,
+    "release": 0.18,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "chime": {
+    "name": "chime",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.22
+      ],
+      [
+        4,
+        0.16
+      ]
+    ],
+    "attack": 0.002,
+    "decay": 0.26,
+    "sustain": 0.08,
+    "release": 0.28,
+    "fmRatio": 0.0,
+    "fmIndex": 0.0,
+    "fmDecay": 0.0,
+    "inharmRatio": 3.99,
+    "inharmAmp": 0.2
+  },
+  "rhodes": {
+    "name": "rhodes",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.18
+      ]
+    ],
+    "attack": 0.004,
+    "decay": 0.42,
+    "sustain": 0.3,
+    "release": 0.28,
+    "fmRatio": 1.0,
+    "fmIndex": 1.85,
+    "fmDecay": 0.18,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "marimba": {
+    "name": "marimba",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ]
+    ],
+    "attack": 0.002,
+    "decay": 0.14,
+    "sustain": 0.04,
+    "release": 0.12,
+    "fmRatio": 4.0,
+    "fmIndex": 2.4,
+    "fmDecay": 0.045,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  },
+  "synth": {
+    "name": "synth",
+    "harmonics": [
+      [
+        1,
+        1.0
+      ],
+      [
+        2,
+        0.25
+      ],
+      [
+        3,
+        0.1
+      ]
+    ],
+    "attack": 0.025,
+    "decay": 0.22,
+    "sustain": 0.68,
+    "release": 0.24,
+    "fmRatio": 2.0,
+    "fmIndex": 1.35,
+    "fmDecay": 0.35,
+    "inharmRatio": 0.0,
+    "inharmAmp": 0.0
+  }
+};
+const state = {
+  preset: "rhodes", octaveBase: 48, hold: false, sustainPedal: false,
+  pitchBendSemis: 0, modWheel: 0,
+  fmRatio: 1.0, fmIndex: 1.85, fmDecay: 0.18,
+  attack: 0.004, decay: 0.42, sustain: 0.30, release: 0.28,
+  lowpass: 4800, reverb: 0.28, gain: 0.65,
+  harmonics: [[1, 1.0], [2, 0.18]], inharmRatio: 0, inharmAmp: 0
+};
+
+let ctx = null, masterGain = null, lpFilter = null, delayWet = null, analyser = null;
+const activeVoices = new Map();
+const sustainedNotes = new Set();
+
+function ensureAudio() {
+  if (ctx) { if (ctx.state === "suspended") ctx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC();
+  lpFilter = ctx.createBiquadFilter();
+  lpFilter.type = "lowpass";
+  lpFilter.frequency.value = state.lowpass;
+
+  // Prime-spaced 71ms / 113ms stereo ping-pong delay matching sonify.py
+  const dL = ctx.createDelay(0.5); dL.delayTime.value = 0.071;
+  const dR = ctx.createDelay(0.5); dR.delayTime.value = 0.113;
+  const fbL = ctx.createGain(); fbL.gain.value = 0.26;
+  const fbR = ctx.createGain(); fbR.gain.value = 0.26;
+  delayWet = ctx.createGain(); delayWet.gain.value = state.reverb * 0.45;
+  const merger = ctx.createChannelMerger(2);
+
+  lpFilter.connect(dL);
+  dL.connect(fbL); fbL.connect(dR);
+  dR.connect(fbR); fbR.connect(dL);
+  dL.connect(merger, 0, 0);
+  dR.connect(merger, 0, 1);
+  merger.connect(delayWet);
+
+  const comp = ctx.createDynamicsCompressor();
+  masterGain = ctx.createGain();
+  masterGain.gain.value = state.gain;
+  analyser = ctx.createAnalyser();
+  analyser.fftSize = 1024;
+
+  lpFilter.connect(comp);
+  delayWet.connect(comp);
+  comp.connect(masterGain);
+  masterGain.connect(analyser);
+  analyser.connect(ctx.destination);
+
+  updateStatus();
+  drawScope();
+}
+
+function midiToFreq(m) { return 440.0 * Math.pow(2.0, (m - 69.0) / 12.0); }
+
+function buildPeriodicWave(harmonics) {
+  const maxH = Math.max(1, ...harmonics.map(h => h[0]));
+  const real = new Float32Array(maxH + 1);
+  const imag = new Float32Array(maxH + 1);
+  for (const [h, a] of harmonics) imag[h] = a;
+  return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+}
+
+function noteOn(midi, vel = 0.8) {
+  ensureAudio();
+  if (state.hold && activeVoices.has(midi)) {
+    noteOff(midi, true);
+    return;
+  }
+  if (activeVoices.has(midi)) noteOff(midi, true);
+
+  const now = ctx.currentTime;
+  const f0 = midiToFreq(midi + state.pitchBendSemis);
+  const env = ctx.createGain();
+  const peak = Math.max(0.05, vel) * 0.38;
+  env.gain.setValueAtTime(0.0001, now);
+  env.gain.linearRampToValueAtTime(peak, now + Math.max(0.002, state.attack));
+  env.gain.exponentialRampToValueAtTime(Math.max(0.0005, peak * state.sustain), now + state.attack + Math.max(0.01, state.decay));
+
+  const car = ctx.createOscillator();
+  car.setPeriodicWave(buildPeriodicWave(state.harmonics));
+  car.frequency.setValueAtTime(f0, now);
+
+  let mod = null, modGain = null;
+  const idx = state.fmIndex + state.modWheel * 2.5;
+  if (idx > 0.001 && state.fmRatio > 0.001) {
+    mod = ctx.createOscillator();
+    mod.type = "sine";
+    mod.frequency.setValueAtTime(f0 * state.fmRatio, now);
+    modGain = ctx.createGain();
+    const devHz = idx * f0 * state.fmRatio;
+    modGain.gain.setValueAtTime(Math.max(0.01, devHz), now);
+    modGain.gain.exponentialRampToValueAtTime(0.01, now + Math.max(0.02, state.fmDecay * 4.5));
+    mod.connect(modGain);
+    modGain.connect(car.frequency);
+    mod.start(now);
+  }
+
+  let inh = null;
+  if (state.inharmAmp > 0.001 && state.inharmRatio > 0.001) {
+    inh = ctx.createOscillator();
+    inh.type = "sine";
+    inh.frequency.setValueAtTime(f0 * state.inharmRatio, now);
+    const ig = ctx.createGain();
+    ig.gain.setValueAtTime(state.inharmAmp * 0.6, now);
+    inh.connect(ig);
+    ig.connect(env);
+    inh.start(now);
+  }
+
+  car.connect(env);
+  env.connect(lpFilter);
+  car.start(now);
+
+  activeVoices.set(midi, { car, mod, inh, env, baseMidi: midi });
+  sustainedNotes.delete(midi);
+  highlightKey(midi, true);
+}
+
+function noteOff(midi, force = false) {
+  if (!force && (state.hold || state.sustainPedal)) {
+    if (activeVoices.has(midi)) sustainedNotes.add(midi);
+    return;
+  }
+  const v = activeVoices.get(midi);
+  if (!v || !ctx) return;
+  activeVoices.delete(midi);
+  sustainedNotes.delete(midi);
+  const now = ctx.currentTime;
+  const rel = Math.max(0.02, state.release);
+  v.env.gain.cancelScheduledValues(now);
+  v.env.gain.setValueAtTime(Math.max(0.0001, v.env.gain.value), now);
+  v.env.gain.exponentialRampToValueAtTime(0.0001, now + rel);
+  const stopAt = now + rel + 0.04;
+  try { v.car.stop(stopAt); } catch (_) {}
+  if (v.mod) try { v.mod.stop(stopAt); } catch (_) {}
+  if (v.inh) try { v.inh.stop(stopAt); } catch (_) {}
+  highlightKey(midi, false);
+}
+
+function allNotesOff() {
+  for (const m of Array.from(activeVoices.keys())) noteOff(m, true);
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return;
+  state.preset = name;
+  state.harmonics = p.harmonics;
+  state.inharmRatio = p.inharmRatio;
+  state.inharmAmp = p.inharmAmp;
+  for (const k of ["fmRatio", "fmIndex", "fmDecay", "attack", "decay", "sustain", "release"]) {
+    state[k] = p[k];
+    const el = document.getElementById(k);
+    if (el) el.value = p[k];
+    const lbl = document.getElementById("v_" + k);
+    if (lbl) lbl.textContent = Number(p[k]).toFixed(k === "attack" ? 3 : 2);
+  }
+  document.querySelectorAll("#presetBar button").forEach(b => b.classList.toggle("active", b.dataset.preset === name));
+}
+
+// Build preset bar
+const pBar = document.getElementById("presetBar");
+["rhodes","marimba","synth","pluck","bell","chime","warm","organ","bass","triangle","sine"].forEach(name => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.dataset.preset = name;
+  b.onclick = () => applyPreset(name);
+  pBar.appendChild(b);
+});
+applyPreset("rhodes");
+
+// Wire sliders
+["fmRatio","fmIndex","fmDecay","attack","decay","sustain","release","lowpass","reverb","gain"].forEach(k => {
+  const el = document.getElementById(k);
+  el.oninput = () => {
+    state[k] = parseFloat(el.value);
+    const lbl = document.getElementById("v_" + k);
+    lbl.textContent = k === "lowpass" ? Math.round(state[k]) : state[k].toFixed(k === "attack" ? 3 : 2);
+    if (ctx) {
+      if (k === "lowpass") lpFilter.frequency.setTargetAtTime(state.lowpass, ctx.currentTime, 0.02);
+      if (k === "reverb") delayWet.gain.setTargetAtTime(state.reverb * 0.45, ctx.currentTime, 0.02);
+      if (k === "gain") masterGain.gain.setTargetAtTime(state.gain, ctx.currentTime, 0.02);
+    }
+  };
+});
+
+// Build 2-octave keyboard (C..C+24)
+const WHITE_OFFS = [0,2,4,5,7,9,11,12,14,16,17,19,21,23,24];
+const BLACK_DEFS = [[1,0],[3,1],[6,3],[8,4],[10,5],[13,7],[15,8],[18,10],[20,11],[22,12]];
+const NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const kbd = document.getElementById("keyboard");
+const keyEls = new Map();
+
+function renderKeyboard() {
+  kbd.innerHTML = "";
+  keyEls.clear();
+  const base = state.octaveBase;
+  document.getElementById("octLabel").textContent = "Base: " + NAMES[base % 12] + (Math.floor(base / 12) - 1);
+  WHITE_OFFS.forEach(off => {
+    const m = base + off;
+    const d = document.createElement("div");
+    d.className = "wkey";
+    d.textContent = NAMES[m % 12] + (m % 12 === 0 ? (Math.floor(m / 12) - 1) : "");
+    bindKeyPointer(d, m);
+    kbd.appendChild(d);
+    keyEls.set(m, d);
+  });
+  BLACK_DEFS.forEach(([off, wIdx]) => {
+    const m = base + off;
+    const d = document.createElement("div");
+    d.className = "bkey";
+    d.style.left = (((wIdx + 1) / WHITE_OFFS.length) * 100 - 2.2) + "%";
+    d.textContent = NAMES[m % 12];
+    bindKeyPointer(d, m);
+    kbd.appendChild(d);
+    keyEls.set(m, d);
+  });
+}
+
+function bindKeyPointer(el, midi) {
+  el.addEventListener("pointerdown", e => { e.preventDefault(); el.setPointerCapture(e.pointerId); noteOn(midi, 0.85); });
+  el.addEventListener("pointerup", e => { e.preventDefault(); noteOff(midi); });
+  el.addEventListener("pointercancel", () => noteOff(midi));
+}
+function highlightKey(midi, on) {
+  const el = keyEls.get(midi);
+  if (el) el.classList.toggle("down", on);
+}
+renderKeyboard();
+
+document.getElementById("octDown").onclick = () => { allNotesOff(); state.octaveBase = Math.max(24, state.octaveBase - 12); renderKeyboard(); };
+document.getElementById("octUp").onclick = () => { allNotesOff(); state.octaveBase = Math.min(72, state.octaveBase + 12); renderKeyboard(); };
+document.getElementById("holdBtn").onclick = (e) => {
+  state.hold = !state.hold;
+  e.target.textContent = "Hold / Drone: " + (state.hold ? "ON" : "OFF");
+  e.target.classList.toggle("toggle-on", state.hold);
+  if (!state.hold) allNotesOff();
+};
+document.getElementById("panicBtn").onclick = allNotesOff;
+document.getElementById("exportBtn").onclick = () => {
+  const box = document.getElementById("exportBox");
+  const show = box.style.display !== "block";
+  box.style.display = show ? "block" : "none";
+  if (show) {
+    const cLine = `{ "${state.preset}", ${state.attack.toFixed(3)}f, ${state.decay.toFixed(3)}f, ${state.sustain.toFixed(2)}f, ${state.release.toFixed(3)}f, ${state.fmRatio.toFixed(2)}f, ${state.fmIndex.toFixed(2)}f, ${state.fmDecay.toFixed(3)}f, ${state.inharmRatio.toFixed(3)}f, ${state.inharmAmp.toFixed(2)}f }`;
+    box.textContent = "// C99 FM1_Patch struct:\n" + cLine + "\n\n// JSON Patch:\n" + JSON.stringify({
+      preset: state.preset, fmRatio: state.fmRatio, fmIndex: state.fmIndex, fmDecay: state.fmDecay,
+      attack: state.attack, decay: state.decay, sustain: state.sustain, release: state.release,
+      lowpass: state.lowpass, reverb: state.reverb
+    }, null, 2);
+  }
+};
+
+// QWERTY keyboard mapping
+const QWERTY = { a:0, w:1, s:2, e:3, d:4, f:5, t:6, g:7, y:8, h:9, u:10, j:11, k:12, o:13, l:14, p:15, ";":16 };
+const heldKeys = new Set();
+window.addEventListener("keydown", e => {
+  if (e.repeat || e.metaKey || e.ctrlKey) return;
+  const off = QWERTY[e.key.toLowerCase()];
+  if (off !== undefined && !heldKeys.has(e.key)) {
+    heldKeys.add(e.key);
+    noteOn(state.octaveBase + off, 0.85);
+  }
+});
+window.addEventListener("keyup", e => {
+  const off = QWERTY[e.key.toLowerCase()];
+  if (off !== undefined) {
+    heldKeys.delete(e.key);
+    noteOff(state.octaveBase + off);
+  }
+});
+
+// Web MIDI API support
+let midiInfo = "unavailable";
+function updateStatus() {
+  const audioTxt = ctx ? `Audio ${ctx.sampleRate}Hz` : "Audio idle (tap any key)";
+  document.getElementById("midiStatus").textContent = `${audioTxt} \u2022 MIDI: ${midiInfo}`;
+}
+if (navigator.requestMIDIAccess) {
+  navigator.requestMIDIAccess().then(access => {
+    const bindInputs = () => {
+      const names = [];
+      for (const inp of access.inputs.values()) {
+        names.push(inp.name || "MIDI");
+        inp.onmidimessage = (msg) => {
+          const [st, d1, d2] = msg.data;
+          const cmd = st & 0xF0;
+          if (cmd === 0x90 && d2 > 0) noteOn(d1, d2 / 127.0);
+          else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) noteOff(d1);
+          else if (cmd === 0xB0 && d1 === 64) {
+            state.sustainPedal = d2 >= 64;
+            if (!state.sustainPedal) {
+              for (const m of Array.from(sustainedNotes)) noteOff(m, true);
+            }
+          } else if (cmd === 0xB0 && d1 === 1) {
+            state.modWheel = d2 / 127.0;
+          } else if (cmd === 0xE0) {
+            state.pitchBendSemis = ((((d2 << 7) | d1) - 8192) / 8192.0) * 2.0;
+            if (ctx) {
+              for (const v of activeVoices.values()) {
+                const f = midiToFreq(v.baseMidi + state.pitchBendSemis);
+                v.car.frequency.setTargetAtTime(f, ctx.currentTime, 0.01);
+                if (v.mod) v.mod.frequency.setTargetAtTime(f * state.fmRatio, ctx.currentTime, 0.01);
+              }
+            }
+          }
+        };
+      }
+      midiInfo = names.length ? names.join(", ") : "ready (0 devices)";
+      updateStatus();
+    };
+    bindInputs();
+    access.onstatechange = bindInputs;
+  }).catch(() => { midiInfo = "denied"; updateStatus(); });
+} else {
+  updateStatus();
+}
+
+// Real-time oscilloscope
+const scopeCanvas = document.getElementById("scope");
+const sctx = scopeCanvas.getContext("2d");
+function drawScope() {
+  requestAnimationFrame(drawScope);
+  if (!analyser) return;
+  const buf = new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(buf);
+  const w = scopeCanvas.width, h = scopeCanvas.height;
+  sctx.fillStyle = "#0c0e11";
+  sctx.fillRect(0, 0, w, h);
+  sctx.strokeStyle = "#1f2630";
+  sctx.beginPath(); sctx.moveTo(0, h / 2); sctx.lineTo(w, h / 2); sctx.stroke();
+  sctx.strokeStyle = "#4cd4c0";
+  sctx.lineWidth = 2;
+  sctx.beginPath();
+  for (let i = 0; i < buf.length; i++) {
+    const x = (i / (buf.length - 1)) * w;
+    const y = (buf[i] / 255.0) * h;
+    if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+  }
+  sctx.stroke();
+}
+</script>
+</body>
+</html>

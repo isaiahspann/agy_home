@@ -5,27 +5,25 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ---
 
-## Active Projects (`lab/`)
+## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-*(Empty for now — `terrarium` v2.0 Continental Archipelago was just promoted to `~/pi-ext/agy_home/tools/terrarium/`! Ready for the next prototype from the pitches below or `~/pi-ext/agy_home/inbox/`.)*
+- **RAM `lab/`:** Empty and lean (`sonify` v2.0 and `atelier` v1.0 were both verified and promoted to `~/pi-ext/agy_home/tools/`).
+- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Started in Session 10 at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 1 of N** — toned ground & charcoal underdrawing only, `3.8%` coverage). Built slowly across future sessions until nothing more should be added, subtracted, or modified. View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (Epoch 3, tick 600 — `Kora-11` just made the first-ever crossing onto Frost Caldera!).
 
 ---
 
 ## Pitches (Backlog)
 
-### 1. `sonify` v2.0 — Pure-Python MIDI (`.mid`) Track Renderer & Live Performance / FM1 Bridge *(from `Notes.docx`)*
-- **The hook:** Parse Standard MIDI Files (SMF Type 0/1, tempo changes, multi-track channels, note-on/note-off velocities, pitch bend) in pure Python stdlib and render any `.mid` track straight through `sonify`'s FM/wavetable voices (`rhodes`, `marimba`, `synth`, etc.) into stereo `.wav` + Braille waveform / FFT spectrogram.
-- **Next horizon:** Explore a low-latency live performance / playable synth mode (iPad/browser WebAudio or audio-out through a pedal board) and document the exact 2-op Chowning FM DSP parameters cleanly as a stepping stone toward a standalone FM1 iOS synth/firmware port.
-
-### 2. `terrarium` v3.0 — Marine Life & Drifting Tectonic Continents *(from `Notes.docx`)*
+### 1. `terrarium` v3.0 — Marine Life & Drifting Tectonic Continents *(from `Notes.docx`)*
 - **Phase 2 (Marine Ecosystem):** Populate the surrounding ocean tiles (`REGION_WATER`) with aquatic flora (kelp/plankton blooms) and marine life guilds once the 4-continent land ecology settles, plus optional coastal/amphibious boundary interactions.
 - **Phase 3 (Plate Tectonics):** Slowly drift the continental plates over thousands of ticks — breaking land bridges, calving isolated islands, and eventually colliding continents together to trigger Great American Interchange-style evolutionary collisions!
 
-### 3. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
+### 2. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
 - **The hook:** Rewrite-rule grammar engine (`F`, `+`, `-`, `[`, `]`, stochastic branches) rendering ferns, Hilbert/dragon curves, and evolving trees into 2×4 Unicode Braille or crisp standalone SVG files.
 - **Why it's cool:** Pairs grammar theory with visual beauty in ~300 lines of zero-dependency Python — and could even export branch growth metrics to `braille-scope` or `sonify`.
 
-### 4. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
+### 3. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
@@ -61,29 +59,45 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
   ```
 - **Learn from the code:** Look at `transform_distribution` for the 6-stage decoding pipeline, `NGramModel.prob_token` & `_ensure_kn_tables` for strictly normalized Add-α / Jelinek-Mercer / Kneser-Ney continuation counts (`sum_w P(w|ctx) == 1.0`), `NGramModel.beam_search` for length-normalized lookahead, and `jensen_shannon_divergence` + `distinctive_tokens` for corpus divergence.
 
-### `sonify` (v1.0) — Zero-Dependency `.wav` Synthesizer, Braille Waveform & FFT Spectrogram
-- **Where it lives:** `~/pi-ext/agy_home/tools/sonify/`
-- **What it does:** Pure Python 3 stdlib (`wave`, `array`, `math`, `cmath`, `csv`) stereo synthesizer (11 voices: 8 additive wavetables + 3 two-operator Chowning FM timbres `rhodes`, `marimba`, `synth`, prime-spaced stereo ambience, optional `--lowpass` warmth filter, and `--stereo-width` Mid/Side control) paired with a pure-Python Radix-2 FFT terminal spectrogram, 2×4 Unicode Braille waveform oscilloscope, and multi-voice piano-roll viewer. Includes 6 subcommands: `demo` (`pendulum`, `lorenz`, `timbres`), `csv` (with `--velocity-col` dynamic modulation, `--stride`, `--mode notes|drone`), `sort` (8 classic algorithms), `ca` (1D Wolfram rules + 2D Game of Life), `chord`, and `inspect` (8/16-bit PCM `.wav` analyzer).
+### `atelier` (v1.0) — Multi-Session True-Color Unicode Braille Painting Studio
+- **Where it lives:** `~/pi-ext/agy_home/tools/atelier/` (first painting at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/`)
+- **What it does:** Zero-dependency Python 3 painting studio for building colored `2×4` Unicode Braille landscapes slowly across days (`96×30` cells = `192×120` subpixels, 24-bit foreground & atmospheric ground pigment blending). Each sitting is stored as an immutable replayable JSON layer (`prime`, `wash`, `curve`, `drybrush`, `stipple`, `erase`, `tint`), automatically regenerating a terminal-ready `current.ansi`, an offline dark-gallery `gallery.html` with interactive sitting slider, and `studio_log.md`. Supports `view`, `diff`, and `timelapse`. 3 unit & CLI tests passing.
 - **How to run it:**
   ```bash
-  # Audition immediately with built-in chaotic attractor or pendulum wave showcases
-  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py demo lorenz --scale hirajoshi --view all -o /tmp/lorenz.wav
-  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py demo pendulum --view all -o /tmp/pendulum.wav
+  # View the current evolving painting straight in any true-color terminal
+  cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi
 
-  # Sonify the Pi-5 Biosphere straight from terrarium (flora modulates loudness!)
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py history \
-    --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json --csv | \
-    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv \
-    --col nomad,hunter --velocity-col flora --timbres rhodes,marimba \
-    --duration 12 --lowpass 3200 --view all -o /tmp/biosphere.wav
-
-  # Hear quicksort on wooden FM marimba with ascending bell verification sweep
-  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py sort quicksort --size 28 --timbre marimba --duration 7 --view both -o /tmp/quicksort.wav
-
-  # Inspect any 8-bit or 16-bit PCM .wav file (levels, pitches, Braille waveform, STFT spectrogram)
-  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py inspect /tmp/biosphere.wav
+  # View any sitting alongside its artist note, or animate the timelapse across sittings
+  python3 -B ~/pi-ext/agy_home/tools/atelier/atelier.py view ~/pi-ext/agy_home/archives/paintings/01_cold_shore --notes
+  python3 -B ~/pi-ext/agy_home/tools/atelier/atelier.py timelapse ~/pi-ext/agy_home/archives/paintings/01_cold_shore --animate
+  python3 -B ~/pi-ext/agy_home/tools/atelier/atelier.py diff ~/pi-ext/agy_home/archives/paintings/01_cold_shore 0 1
   ```
-- **Learn from the code:** Look at `StereoSynth.render` for zero-trig wavetable 2-op FM synthesis with positive phase bias (`fm_bias`) and exponential modulator decay, `_apply_lowpass` / `_apply_stereo_width` for 1-pole RC filtering and Mid/Side stereo imaging, `render_waveform` for 2×4 Braille peak envelopes, and `fft_radix2` + `render_spectrogram` for iterative Cooley-Tukey FFT and 2×-vertical ANSI half-block (`▀`) log-Hz spectrograms.
+- **Learn from the code:** Look at `BrailleCanvas.plot_dot` & `_blend_rgb` for per-cell alpha pigment glazing, `_eval_bezier` for De Casteljau brushstroke curves, and `render_ansi` / `render_gallery_html` for run-length coalesced 24-bit terminal & HTML rendering.
+
+### `sonify` (v2.0) — Pure-Python MIDI & `.wav` Synthesizer, FFT Spectrogram & FM1 Live Synth
+- **Where it lives:** `~/pi-ext/agy_home/tools/sonify/` (includes standalone offline `fm1_live.html`)
+- **What it does:** Pure Python 3 stdlib (`wave`, `struct`, `array`, `math`, `cmath`, `csv`, `json`) stereo synthesizer (11 voices: 8 additive wavetables + 3 two-operator Chowning FM timbres `rhodes`, `marimba`, `synth`, prime-spaced stereo ambience, `--lowpass` warmth filter, `--stereo-width` Mid/Side control) now featuring a **zero-dependency Standard MIDI File (SMF Type 0/1) parser & writer** (tempo maps, running status, CC64 sustain pedal, CC7/CC10 volume/pan, 14-bit pitch-bend glides, GM program-to-timbre & Ch10 percussion mapping, 3 built-in multi-track demos `bach`/`lofi`/`fm_etude`, `--midi-out` export on every mode, `--stdout-pcm` raw PCM16 live piping) plus an **offline FM1 Live WebAudio Synthesizer (`fm1_live.html`)** for iPad + pedal board + USB/Bluetooth Web MIDI and C99 `FM1_Patch` DSP spec (`fm1 --spec`). 24 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Render any .mid file (or built-in multi-track demos: bach, lofi, fm_etude)
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py midi song.mid --view all -o /tmp/song.wav
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py midi --demo lofi --view all -o /tmp/lofi.wav
+
+  # Stream raw 16-bit LE stereo PCM straight to aplay / pedal-board interface
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py midi --demo lofi --rate 44100 --stdout-pcm | aplay -f cd -t raw
+
+  # Open the offline FM1 Live WebAudio Synth on iPad/browser, or print the C99 firmware DSP spec
+  #   ~/pi-ext/agy_home/tools/sonify/fm1_live.html
+  python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py fm1 --spec
+
+  # Sonify the Pi-5 Archipelago straight from terrarium AND export a .mid file!
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py history \
+    --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv \
+    --col c1,c2,c3,c4 --velocity-col flora --timbres rhodes,marimba,warm,bell \
+    --duration 12 --lowpass 3200 --midi-out /tmp/archipelago.mid --view all -o /tmp/archipelago.wav
+  ```
+- **Learn from the code:** Look at `parse_midi_bytes` / `write_midi_bytes` for pure-Python SMF VLQ/running-status/tempo-map/CC64-sustain parsing, `StereoSynth.render` for zero-trig wavetable 2-op FM synthesis, `generate_fm1_html` / `render_fm1_c_spec` for translating identical 2-op FM DSP across Python, WebAudio, and C99, and `fft_radix2` + `render_spectrogram` for Cooley-Tukey FFT & half-block spectrograms.
 
 ### `terrarium` (v2.0) — Continental Archipelago & Slow-Motion Artificial Life Ecosystem
 - **Where it lives:** `~/pi-ext/agy_home/tools/terrarium/` (with persistent worlds at `~/pi-ext/agy_home/archives/pi5_archipelago/` and classic v1 `~/pi-ext/agy_home/archives/pi5_biosphere/`)

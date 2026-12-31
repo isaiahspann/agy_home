@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""sonify — Zero-dependency pure-Python .wav synthesizer & terminal spectrogram.
+"""sonify — Zero-dependency pure-Python .wav & MIDI synthesizer, FFT spectrogram & FM1 bridge.
 
-Turns numeric CSV/stdin streams (like terrarium ecosystem waves or sensor logs),
-sorting algorithms, cellular automata, and chord progressions into listenable
-stereo polyphonic .wav audio — paired with a pure-Python Radix-2 FFT terminal
-spectrogram and piano-roll score viewer.
+Turns Standard MIDI Files (.mid), numeric CSV/stdin streams (like terrarium
+ecosystem waves or sensor logs), sorting algorithms, cellular automata, and
+chord progressions into listenable stereo polyphonic .wav audio (or live PCM
+streams) — paired with a pure-Python Radix-2 FFT terminal spectrogram, Braille
+waveform oscilloscope, piano-roll score viewer, and standalone FM1 WebAudio synth.
 
 Zero external dependencies: pure Python 3 standard library only.
 """
@@ -16,15 +17,17 @@ import array
 import cmath
 import csv
 import io
+import json
 import math
 import os
 import random
+import struct
 import sys
 import wave
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 # =============================================================================
 # 1. MUSICAL THEORY: NOTES, SCALES & CHORDS
@@ -599,10 +602,8 @@ class StereoSynth:
                 buf_r[i] *= gain
 
 
-def write_stereo_wav(
-    path: str, buf_l: Sequence[float], buf_r: Sequence[float], sample_rate: int
-) -> int:
-    """Write 16-bit signed PCM stereo .wav file; returns number of frames written."""
+def encode_stereo_pcm16(buf_l: Sequence[float], buf_r: Sequence[float]) -> Tuple[bytes, int]:
+    """Encode stereo float buffers [-1, 1] to interleaved 16-bit signed LE PCM bytes."""
     n = min(len(buf_l), len(buf_r))
     pcm = array.array("h")
     pcm.fromlist([0] * (n * 2))
@@ -622,6 +623,14 @@ def write_stereo_wav(
         pcm[2 * i + 1] = int(vr * scale)
     if sys.byteorder != "little":
         pcm.byteswap()
+    return pcm.tobytes(), n
+
+
+def write_stereo_wav(
+    path: str, buf_l: Sequence[float], buf_r: Sequence[float], sample_rate: int
+) -> int:
+    """Write 16-bit signed PCM stereo .wav file; returns number of frames written."""
+    raw, n = encode_stereo_pcm16(buf_l, buf_r)
     parent = os.path.dirname(os.path.abspath(path))
     if parent and not os.path.exists(parent):
         os.makedirs(parent, exist_ok=True)
@@ -629,7 +638,7 @@ def write_stereo_wav(
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        wf.writeframes(pcm.tobytes())
+        wf.writeframes(raw)
     return n
 
 
@@ -2145,6 +2154,1315 @@ def render_envelope_bar(mono: Sequence[float], width: int = 64, ascii_only: bool
 
 
 # =============================================================================
+# 9B. MODE G: PURE-PYTHON STANDARD MIDI FILE (SMF TYPE 0/1) PARSER & WRITER
+# =============================================================================
+
+TIMBRE_TO_GM_PROGRAM: Dict[str, int] = {
+    "rhodes": 4,     # Electric Piano 1
+    "marimba": 12,   # Marimba
+    "bell": 14,      # Tubular Bells
+    "chime": 9,      # Glockenspiel
+    "organ": 16,     # Drawbar Organ
+    "pluck": 24,     # Acoustic Guitar (nylon)
+    "bass": 32,      # Acoustic Bass
+    "warm": 48,      # String Ensemble 1
+    "synth": 81,     # Lead 2 (sawtooth)
+    "triangle": 73,  # Flute
+    "sine": 88,      # Pad 1 (new age)
+}
+
+# General MIDI Channel 10 (0-indexed ch=9) percussion -> (timbre, pitch_midi, dur_s, vel_scale)
+_GM_DRUM_MAP: Dict[int, Tuple[str, float, float, float]] = {
+    35: ("bass", 30.0, 0.11, 0.95),     # Acoustic Bass Drum
+    36: ("bass", 32.0, 0.10, 1.00),     # Bass Drum 1
+    37: ("marimba", 76.0, 0.04, 0.70),  # Side Stick
+    38: ("pluck", 52.0, 0.07, 0.85),    # Acoustic Snare
+    39: ("chime", 72.0, 0.05, 0.72),    # Hand Clap
+    40: ("pluck", 55.0, 0.07, 0.85),    # Electric Snare
+    41: ("bass", 38.0, 0.12, 0.80),     # Low Floor Tom
+    42: ("chime", 96.0, 0.025, 0.45),   # Closed Hi-Hat
+    43: ("bass", 41.0, 0.11, 0.80),     # High Floor Tom
+    44: ("chime", 92.0, 0.035, 0.45),   # Pedal Hi-Hat
+    45: ("marimba", 45.0, 0.10, 0.80),  # Low Tom
+    46: ("chime", 94.0, 0.11, 0.50),    # Open Hi-Hat
+    47: ("marimba", 49.0, 0.09, 0.78),  # Low-Mid Tom
+    48: ("marimba", 53.0, 0.09, 0.78),  # Hi-Mid Tom
+    49: ("bell", 86.0, 0.24, 0.55),     # Crash Cymbal 1
+    50: ("marimba", 57.0, 0.08, 0.78),  # High Tom
+    51: ("bell", 90.0, 0.16, 0.48),     # Ride Cymbal 1
+    53: ("bell", 84.0, 0.14, 0.55),     # Ride Bell
+    56: ("bell", 79.0, 0.07, 0.65),     # Cowbell
+}
+
+
+def gm_program_to_timbre(program: int) -> str:
+    """Map a General MIDI 1 program number (0..127) to the closest sonify timbre."""
+    p = max(0, min(127, int(program)))
+    if p in (4, 5):
+        return "rhodes"
+    if p <= 7:
+        return "rhodes"
+    if p in (9, 10, 14):
+        return "bell"
+    if p <= 15:
+        return "marimba"
+    if p <= 23:
+        return "organ"
+    if p <= 31:
+        return "pluck"
+    if p <= 39:
+        return "bass"
+    if p <= 55:
+        return "warm"
+    if p <= 71:
+        return "synth"
+    if p <= 79:
+        return "triangle"
+    if p <= 87:
+        return "synth"
+    if p <= 95:
+        return "warm"
+    if p <= 103:
+        return "chime"
+    if p <= 111:
+        return "pluck"
+    return "marimba"
+
+
+@dataclass
+class MidiSong:
+    """Parsed Standard MIDI File ready for synthesis and inspection."""
+    smf_format: int
+    tpqn: int
+    track_count: int
+    track_names: List[str]
+    tempo_bpm_initial: float
+    tempo_changes: int
+    duration_s: float
+    events: List[NoteEvent]
+    channel_timbres: Dict[int, str]
+    channel_note_counts: Dict[int, int]
+
+
+def _read_vlq(data: bytes, pos: int, end: int) -> Tuple[int, int]:
+    """Decode a MIDI Variable-Length Quantity (1..4 bytes)."""
+    val = 0
+    for _ in range(4):
+        if pos >= end:
+            raise ValueError("Truncated MIDI variable-length quantity")
+        b = data[pos]
+        pos += 1
+        val = (val << 7) | (b & 0x7F)
+        if not (b & 0x80):
+            return val, pos
+    raise ValueError("Malformed MIDI variable-length quantity (>4 bytes)")
+
+
+def _encode_vlq(value: int) -> bytes:
+    """Encode a non-negative integer as a MIDI Variable-Length Quantity."""
+    if value < 0:
+        raise ValueError(f"VLQ value must be non-negative (got {value})")
+    buf = [value & 0x7F]
+    value >>= 7
+    while value:
+        buf.append((value & 0x7F) | 0x80)
+        value >>= 7
+    buf.reverse()
+    return bytes(buf)
+
+
+def parse_channel_timbre_spec(spec: Optional[str]) -> Dict[int, str]:
+    """Parse '0:rhodes,1:bass,9:marimba' overrides into {channel_0_15: timbre}."""
+    mapping: Dict[int, str] = {}
+    if not spec:
+        return mapping
+    for item in spec.split(","):
+        part = item.strip()
+        if not part:
+            continue
+        if ":" not in part:
+            raise ValueError(
+                f"Invalid --channel-timbres entry {part!r}; expected 'ch:timbre' (e.g. '0:rhodes,1:bass')"
+            )
+        ch_s, t_name = part.split(":", 1)
+        try:
+            ch = int(ch_s.strip())
+        except ValueError as exc:
+            raise ValueError(f"Invalid MIDI channel number {ch_s!r}") from exc
+        if not 0 <= ch <= 15:
+            raise ValueError(f"MIDI channel must be in 0..15 (got {ch})")
+        t_clean = t_name.strip()
+        if t_clean not in TIMBRES:
+            raise ValueError(
+                f"Unknown timbre {t_clean!r} in --channel-timbres. Choose from: {', '.join(sorted(TIMBRES))}"
+            )
+        mapping[ch] = t_clean
+    return mapping
+
+
+def parse_midi_bytes(
+    data: bytes,
+    timbre_override: Optional[str] = None,
+    channel_timbres: Optional[Dict[int, str]] = None,
+    tempo_scale: float = 1.0,
+    transpose: int = 0,
+    channels_filter: Optional[Sequence[int]] = None,
+    max_duration: Optional[float] = None,
+) -> MidiSong:
+    """Parse a Standard MIDI File (SMF Type 0/1) from raw bytes into NoteEvents."""
+    if len(data) < 14 or data[0:4] != b"MThd":
+        raise ValueError("Not a Standard MIDI File (missing MThd header)")
+    if tempo_scale <= 0.0:
+        raise ValueError(f"tempo_scale must be positive (got {tempo_scale})")
+    if timbre_override is not None and timbre_override not in TIMBRES:
+        raise ValueError(
+            f"Unknown timbre {timbre_override!r}. Choose from: {', '.join(sorted(TIMBRES))}"
+        )
+
+    hdr_len = struct.unpack(">I", data[4:8])[0]
+    if hdr_len < 6 or 8 + hdr_len > len(data):
+        raise ValueError(f"Invalid MIDI header length: {hdr_len}")
+    smf_format, n_tracks, division = struct.unpack(">HHH", data[8:14])
+    if smf_format not in (0, 1, 2):
+        raise ValueError(f"Unsupported MIDI format: {smf_format}")
+
+    # Division: positive = ticks per quarter note; negative (MSB=1) = SMPTE
+    smpte_tps: Optional[float] = None
+    if division & 0x8000:
+        fps_raw = -(struct.unpack(">b", bytes([division >> 8]))[0])
+        fps = 29.97 if fps_raw == 29 else float(fps_raw)
+        sub_ticks = division & 0xFF
+        smpte_tps = max(1.0, fps * max(1, sub_ticks))
+        tpqn = 480
+    else:
+        if division == 0:
+            raise ValueError("MIDI header has zero ticks-per-quarter-note")
+        tpqn = division
+
+    pos = 8 + hdr_len
+    tempo_events: List[Tuple[int, int, int]] = []  # (tick, order, us_per_qn)
+    raw_ch_events: List[Tuple[int, int, int, str, Tuple[int, ...]]] = []
+    track_names: List[str] = []
+    parsed_tracks = 0
+    seq_order = 0
+
+    while pos + 8 <= len(data):
+        chunk_id = data[pos:pos + 4]
+        chunk_len = struct.unpack(">I", data[pos + 4:pos + 8])[0]
+        pos += 8
+        chunk_end = min(len(data), pos + chunk_len)
+        if chunk_id != b"MTrk":
+            pos = chunk_end
+            continue
+
+        parsed_tracks += 1
+        abs_tick = 0
+        running_status = 0
+        trk_name = ""
+
+        while pos < chunk_end:
+            delta, pos = _read_vlq(data, pos, chunk_end)
+            abs_tick += delta
+            if pos >= chunk_end:
+                break
+
+            byte = data[pos]
+            if byte == 0xFF:
+                # Meta-event clears running status per SMF spec
+                running_status = 0
+                pos += 1
+                if pos >= chunk_end:
+                    break
+                meta_type = data[pos]
+                pos += 1
+                meta_len, pos = _read_vlq(data, pos, chunk_end)
+                payload = data[pos:min(chunk_end, pos + meta_len)]
+                pos = min(chunk_end, pos + meta_len)
+                if meta_type == 0x51 and len(payload) == 3:
+                    us_per_qn = (payload[0] << 16) | (payload[1] << 8) | payload[2]
+                    if us_per_qn > 0:
+                        seq_order += 1
+                        tempo_events.append((abs_tick, seq_order, us_per_qn))
+                elif meta_type == 0x03 and not trk_name:
+                    trk_name = payload.decode("utf-8", errors="replace").strip()
+                elif meta_type == 0x2F:
+                    break
+                continue
+
+            if byte in (0xF0, 0xF7):
+                running_status = 0
+                pos += 1
+                syx_len, pos = _read_vlq(data, pos, chunk_end)
+                pos = min(chunk_end, pos + syx_len)
+                continue
+
+            if byte & 0x80:
+                status = byte
+                running_status = status
+                pos += 1
+            else:
+                if running_status < 0x80:
+                    raise ValueError(f"MIDI data byte 0x{byte:02X} without running status")
+                status = running_status
+
+            msg_type = status & 0xF0
+            ch = status & 0x0F
+
+            if msg_type in (0xC0, 0xD0):
+                if pos >= chunk_end:
+                    break
+                d1 = data[pos] & 0x7F
+                pos += 1
+                if msg_type == 0xC0:
+                    seq_order += 1
+                    raw_ch_events.append((abs_tick, seq_order, ch, "prog", (d1,)))
+            elif msg_type in (0x80, 0x90, 0xA0, 0xB0, 0xE0):
+                if pos + 1 >= chunk_end:
+                    break
+                d1 = data[pos] & 0x7F
+                d2 = data[pos + 1] & 0x7F
+                pos += 2
+                if msg_type == 0x90:
+                    seq_order += 1
+                    kind = "on" if d2 > 0 else "off"
+                    raw_ch_events.append((abs_tick, seq_order, ch, kind, (d1, d2)))
+                elif msg_type == 0x80:
+                    seq_order += 1
+                    raw_ch_events.append((abs_tick, seq_order, ch, "off", (d1, d2)))
+                elif msg_type == 0xB0 and d1 in (7, 10, 64, 120, 123):
+                    seq_order += 1
+                    raw_ch_events.append((abs_tick, seq_order, ch, "cc", (d1, d2)))
+                elif msg_type == 0xE0:
+                    seq_order += 1
+                    bend_val = ((d2 << 7) | d1) - 8192
+                    raw_ch_events.append((abs_tick, seq_order, ch, "bend", (bend_val,)))
+            else:
+                # System common/realtime byte
+                running_status = 0
+
+        if trk_name:
+            track_names.append(trk_name)
+        pos = chunk_end
+
+    if parsed_tracks == 0:
+        raise ValueError("MIDI file contains no MTrk track chunks")
+
+    # Build global piecewise-linear tempo map: list of (start_tick, start_sec, us_per_qn)
+    default_us = 500_000  # 120 BPM
+    tempo_events.sort(key=lambda t: (t[0], t[1]))
+    # Deduplicate same-tick tempo events keeping the last one
+    dedup_tempo: List[Tuple[int, int]] = []
+    for tick, _, us_val in tempo_events:
+        if dedup_tempo and dedup_tempo[-1][0] == tick:
+            dedup_tempo[-1] = (tick, us_val)
+        else:
+            dedup_tempo.append((tick, us_val))
+
+    if not dedup_tempo or dedup_tempo[0][0] > 0:
+        dedup_tempo.insert(0, (0, default_us))
+
+    tempo_segments: List[Tuple[int, float, int]] = []
+    acc_sec = 0.0
+    prev_tick, prev_us = dedup_tempo[0]
+    tempo_segments.append((prev_tick, 0.0, prev_us))
+    for tick, us_val in dedup_tempo[1:]:
+        dt_ticks = tick - prev_tick
+        acc_sec += (dt_ticks * prev_us) / (tpqn * 1_000_000.0)
+        tempo_segments.append((tick, acc_sec, us_val))
+        prev_tick, prev_us = tick, us_val
+
+    def ticks_to_sec(tick: int) -> float:
+        if smpte_tps is not None:
+            return (tick / smpte_tps) / tempo_scale
+        # Binary search tempo_segments for largest start_tick <= tick
+        lo, hi = 0, len(tempo_segments) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if tempo_segments[mid][0] <= tick:
+                lo = mid
+            else:
+                hi = mid - 1
+        seg_tick, seg_sec, seg_us = tempo_segments[lo]
+        sec = seg_sec + ((tick - seg_tick) * seg_us) / (tpqn * 1_000_000.0)
+        return sec / tempo_scale
+
+    # Sort all channel events globally by time & sequence order
+    raw_ch_events.sort(key=lambda e: (e[0], e[1]))
+    allowed_channels = set(channels_filter) if channels_filter is not None else None
+    ch_override = dict(channel_timbres or {})
+
+    # Per-channel playback state
+    ch_program = [0] * 16
+    ch_vol = [0.85] * 16
+    ch_pan = [0.0] * 16
+    ch_sustain = [False] * 16
+    ch_bend_semis = [0.0] * 16  # standard +/- 2 semitones
+
+    # active_notes[(ch, key)] -> list of dicts
+    active_notes: Dict[Tuple[int, int], List[Dict[str, object]]] = {}
+    sustained_notes: Dict[int, List[Dict[str, object]]] = {c: [] for c in range(16)}
+    completed: List[Dict[str, object]] = []
+
+    def _resolve_timbre(ch: int) -> str:
+        if ch in ch_override:
+            return ch_override[ch]
+        if timbre_override is not None and ch != 9:
+            return timbre_override
+        if ch == 9:
+            return "marimba"
+        return gm_program_to_timbre(ch_program[ch])
+
+    def _finalize_note(nd: Dict[str, object], end_tick: int) -> None:
+        t0 = ticks_to_sec(int(nd["start_tick"]))
+        t1 = ticks_to_sec(end_tick)
+        dur = max(0.03, min(12.0, t1 - t0))
+        nd["start_s"] = t0
+        nd["dur_s"] = dur
+        completed.append(nd)
+
+    last_tick = 0
+    for tick, _, ch, kind, payload in raw_ch_events:
+        if tick > last_tick:
+            last_tick = tick
+        if kind == "prog":
+            ch_program[ch] = payload[0]
+        elif kind == "cc":
+            cc_num, cc_val = payload
+            if cc_num == 7:
+                ch_vol[ch] = max(0.05, cc_val / 127.0)
+            elif cc_num == 10:
+                ch_pan[ch] = (cc_val - 64.0) / 63.0
+            elif cc_num == 64:
+                is_down = cc_val >= 64
+                if ch_sustain[ch] and not is_down:
+                    for nd in sustained_notes[ch]:
+                        _finalize_note(nd, tick)
+                    sustained_notes[ch].clear()
+                ch_sustain[ch] = is_down
+            elif cc_num in (120, 123):
+                # All Sound Off / All Notes Off
+                for key_pair in list(active_notes.keys()):
+                    if key_pair[0] == ch:
+                        for nd in active_notes.pop(key_pair):
+                            _finalize_note(nd, tick)
+                for nd in sustained_notes[ch]:
+                    _finalize_note(nd, tick)
+                sustained_notes[ch].clear()
+        elif kind == "bend":
+            semis = (payload[0] / 8192.0) * 2.0
+            ch_bend_semis[ch] = semis
+            # Track pitch bend glide on currently sounding notes in this channel
+            for key_pair, nlist in active_notes.items():
+                if key_pair[0] == ch:
+                    for nd in nlist:
+                        nd["end_bend"] = semis
+        elif kind == "on":
+            key, vel = payload
+            if allowed_channels is not None and ch not in allowed_channels:
+                continue
+            if ch == 9 and ch not in ch_override:
+                # Percussion channel: immediate percussive hit
+                drum_t, drum_midi, drum_dur, drum_v = _GM_DRUM_MAP.get(
+                    key, ("marimba", float(max(36, min(96, key))), 0.06, 0.65)
+                )
+                t0 = ticks_to_sec(tick)
+                completed.append({
+                    "ch": ch,
+                    "start_s": t0,
+                    "dur_s": drum_dur / tempo_scale,
+                    "midi": drum_midi,
+                    "end_midi": None,
+                    "vel": min(1.0, (vel / 127.0) * ch_vol[ch] * drum_v),
+                    "timbre": drum_t,
+                    "pan": ch_pan[ch],
+                })
+                continue
+
+            nd = {
+                "ch": ch,
+                "start_tick": tick,
+                "midi": float(max(12, min(115, key + transpose))) + ch_bend_semis[ch],
+                "base_midi": float(max(12, min(115, key + transpose))),
+                "end_bend": ch_bend_semis[ch],
+                "vel": min(1.0, max(0.08, (vel / 127.0) * ch_vol[ch])),
+                "timbre": _resolve_timbre(ch),
+                "pan": ch_pan[ch],
+            }
+            active_notes.setdefault((ch, key), []).append(nd)
+        elif kind == "off":
+            key = payload[0]
+            nlist = active_notes.get((ch, key))
+            if nlist:
+                nd = nlist.pop(0)
+                if not nlist:
+                    active_notes.pop((ch, key), None)
+                if ch_sustain[ch]:
+                    sustained_notes[ch].append(nd)
+                else:
+                    _finalize_note(nd, tick)
+
+    # Flush any notes still held at end of track
+    flush_tick = last_tick + max(1, tpqn // 4)
+    for nlist in active_notes.values():
+        for nd in nlist:
+            _finalize_note(nd, flush_tick)
+    for ch_list in sustained_notes.values():
+        for nd in ch_list:
+            _finalize_note(nd, flush_tick)
+
+    # Assign compact voice indices 0..K-1 to active channels and distribute pan if center-only
+    used_channels = sorted({int(nd["ch"]) for nd in completed})
+    ch_to_voice = {c: idx for idx, c in enumerate(used_channels)}
+    all_center = all(abs(float(nd["pan"])) < 1e-4 for nd in completed)
+    n_used = len(used_channels)
+
+    events: List[NoteEvent] = []
+    used_ch_timbres: Dict[int, str] = {}
+    ch_counts: Dict[int, int] = {}
+
+    completed.sort(key=lambda d: (float(d["start_s"]), int(d["ch"])))
+    for nd in completed:
+        start_s = float(nd["start_s"])
+        dur_s = float(nd["dur_s"])
+        if max_duration is not None:
+            if start_s >= max_duration:
+                continue
+            dur_s = min(dur_s, max(0.03, max_duration - start_s))
+        ch = int(nd["ch"])
+        v_idx = ch_to_voice[ch]
+        pan = float(nd["pan"])
+        if all_center and n_used > 1:
+            pan = -0.55 + 1.10 * (v_idx / float(n_used - 1))
+        end_midi: Optional[float] = None
+        if "base_midi" in nd:
+            target_m = float(nd["base_midi"]) + float(nd["end_bend"])
+            if abs(target_m - float(nd["midi"])) > 0.02:
+                end_midi = target_m
+        t_name = str(nd["timbre"])
+        used_ch_timbres.setdefault(ch, t_name)
+        ch_counts[ch] = ch_counts.get(ch, 0) + 1
+        events.append(NoteEvent(
+            start=start_s,
+            duration=dur_s,
+            midi=float(nd["midi"]),
+            velocity=float(nd["vel"]),
+            timbre=t_name,
+            pan=max(-1.0, min(1.0, pan)),
+            voice=v_idx,
+            end_midi=end_midi,
+        ))
+
+    dur_total = max((ev.start + ev.duration for ev in events), default=0.0)
+    init_bpm = (60_000_000.0 / float(dedup_tempo[0][1])) * tempo_scale
+    return MidiSong(
+        smf_format=smf_format,
+        tpqn=tpqn,
+        track_count=parsed_tracks,
+        track_names=track_names,
+        tempo_bpm_initial=init_bpm,
+        tempo_changes=max(0, len(dedup_tempo) - 1),
+        duration_s=dur_total,
+        events=events,
+        channel_timbres=used_ch_timbres,
+        channel_note_counts=ch_counts,
+    )
+
+
+def parse_midi_file(
+    path: str,
+    timbre_override: Optional[str] = None,
+    channel_timbres: Optional[Dict[int, str]] = None,
+    tempo_scale: float = 1.0,
+    transpose: int = 0,
+    channels_filter: Optional[Sequence[int]] = None,
+    max_duration: Optional[float] = None,
+) -> MidiSong:
+    """Read and parse a .mid file from disk."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    return parse_midi_bytes(
+        raw,
+        timbre_override=timbre_override,
+        channel_timbres=channel_timbres,
+        tempo_scale=tempo_scale,
+        transpose=transpose,
+        channels_filter=channels_filter,
+        max_duration=max_duration,
+    )
+
+
+def _pack_midi_chunk(chunk_id: bytes, body: bytes) -> bytes:
+    return chunk_id + struct.pack(">I", len(body)) + body
+
+
+def write_midi_bytes(
+    events: Sequence[NoteEvent],
+    bpm: float = 120.0,
+    tpqn: int = 480,
+    title: str = "sonify",
+) -> bytes:
+    """Encode NoteEvents into a Standard MIDI File (Format 1, multi-track) in memory."""
+    if bpm <= 0.0:
+        raise ValueError(f"MIDI BPM must be positive (got {bpm})")
+    us_per_qn = max(1, int(round(60_000_000.0 / bpm)))
+    sec_to_ticks = (bpm / 60.0) * tpqn
+
+    # Track 0: tempo & metadata
+    meta_buf = bytearray()
+    name_bytes = title.encode("ascii", errors="replace")[:64]
+    meta_buf += b"\x00\xFF\x03" + _encode_vlq(len(name_bytes)) + name_bytes
+    meta_buf += b"\x00\xFF\x51\x03" + struct.pack(">I", us_per_qn)[1:4]
+    meta_buf += b"\x00\xFF\x58\x04\x04\x02\x18\x08"  # 4/4 time
+    meta_buf += b"\x00\xFF\x2F\x00"
+    tracks: List[bytes] = [_pack_midi_chunk(b"MTrk", bytes(meta_buf))]
+
+    # Group events by (voice, timbre) onto melodic MIDI channels (skipping ch 9 percussion)
+    melodic_channels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
+    grouped: Dict[Tuple[int, str], List[NoteEvent]] = {}
+    for ev in events:
+        grouped.setdefault((ev.voice, ev.timbre), []).append(ev)
+
+    for idx, ((voice_id, t_name), ev_list) in enumerate(sorted(grouped.items())):
+        ch = melodic_channels[idx % len(melodic_channels)]
+        prog = TIMBRE_TO_GM_PROGRAM.get(t_name, 0)
+        avg_pan = sum(ev.pan for ev in ev_list) / float(max(1, len(ev_list)))
+        pan_cc = max(0, min(127, int(round(64 + avg_pan * 63))))
+
+        trk_events: List[Tuple[int, int, bytes]] = []
+        t_label = f"v{voice_id}_{t_name}".encode("ascii", errors="replace")
+        trk_events.append((0, 0, b"\xFF\x03" + _encode_vlq(len(t_label)) + t_label))
+        trk_events.append((0, 1, bytes([0xC0 | ch, prog & 0x7F])))
+        trk_events.append((0, 2, bytes([0xB0 | ch, 10, pan_cc])))
+
+        for ev in ev_list:
+            note = max(0, min(127, int(round(ev.midi))))
+            vel = max(1, min(127, int(round(ev.velocity * 127.0))))
+            t_on = max(0, int(round(ev.start * sec_to_ticks)))
+            t_off = max(t_on + 1, int(round((ev.start + ev.duration) * sec_to_ticks)))
+            # Note Off sorts before Note On at identical tick so repeated notes re-trigger cleanly
+            trk_events.append((t_on, 4, bytes([0x90 | ch, note, vel])))
+            trk_events.append((t_off, 3, bytes([0x80 | ch, note, 0])))
+
+        trk_events.sort(key=lambda item: (item[0], item[1]))
+        body = bytearray()
+        prev_tick = 0
+        for tick, _, msg in trk_events:
+            body += _encode_vlq(max(0, tick - prev_tick))
+            body += msg
+            prev_tick = tick
+        body += b"\x00\xFF\x2F\x00"
+        tracks.append(_pack_midi_chunk(b"MTrk", bytes(body)))
+
+    header = _pack_midi_chunk(b"MThd", struct.pack(">HHH", 1, len(tracks), tpqn))
+    return header + b"".join(tracks)
+
+
+def write_midi_file(
+    path: str,
+    events: Sequence[NoteEvent],
+    bpm: float = 120.0,
+    tpqn: int = 480,
+    title: str = "sonify",
+) -> int:
+    """Write NoteEvents to a Standard MIDI File (.mid); returns bytes written."""
+    raw = write_midi_bytes(events, bpm=bpm, tpqn=tpqn, title=title)
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent and not os.path.exists(parent):
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(raw)
+    return len(raw)
+
+
+def build_demo_midi_bytes(preset: str = "bach") -> bytes:
+    """Build a multi-track SMF Type-1 .mid in memory for zero-setup MIDI auditioning."""
+    tpqn = 480
+
+    def _build_track(name: str, items: Sequence[Tuple[int, bytes]]) -> bytes:
+        ordered = sorted(items, key=lambda x: x[0])
+        body = bytearray()
+        nb = name.encode("ascii", errors="replace")
+        body += b"\x00\xFF\x03" + _encode_vlq(len(nb)) + nb
+        prev = 0
+        for tick, msg in ordered:
+            body += _encode_vlq(max(0, tick - prev))
+            body += msg
+            prev = tick
+        body += b"\x00\xFF\x2F\x00"
+        return _pack_midi_chunk(b"MTrk", bytes(body))
+
+    if preset == "bach":
+        # Two-voice C-major Baroque arpeggio study with a gentle final ritardando
+        tempo_items: List[Tuple[int, bytes]] = [
+            (0, b"\xFF\x51\x03" + struct.pack(">I", 545_455)[1:4]),          # 110 BPM
+            (tpqn * 12, b"\xFF\x51\x03" + struct.pack(">I", 650_000)[1:4]),  # ~92 BPM rit.
+        ]
+        chords = [
+            (48, 52, 55, 60, 64),  # C
+            (48, 50, 57, 62, 65),  # Dm7/C
+            (47, 50, 55, 62, 65),  # G7/B
+            (48, 52, 55, 60, 64),  # C
+        ]
+        rh: List[Tuple[int, bytes]] = [(0, bytes([0xC0, 4])), (0, bytes([0xB0, 10, 82]))]
+        lh: List[Tuple[int, bytes]] = [(0, bytes([0xC1, 24])), (0, bytes([0xB1, 10, 46]))]
+        for bar, (b0, b1, m0, m1, m2) in enumerate(chords):
+            base_t = bar * tpqn * 4
+            # Sustained bass counterpoint on ch1
+            lh.append((base_t, bytes([0x91, b0, 86])))
+            lh.append((base_t + tpqn * 4 - 20, bytes([0x81, b0, 0])))
+            lh.append((base_t + tpqn // 4, bytes([0x91, b1, 76])))
+            lh.append((base_t + tpqn * 4 - 20, bytes([0x81, b1, 0])))
+            # Flowing 16th-note arpeggios on ch0 (Rhodes)
+            pattern = (m0, m1, m2, m1, m2, m1, m0, m1, m0, m1, m2, m1, m2, m1, m0, m1)
+            step = tpqn // 4
+            for i, note in enumerate(pattern):
+                t = base_t + i * step
+                vel = 92 if i % 4 == 0 else 72
+                rh.append((t, bytes([0x90, note, vel])))
+                rh.append((t + step - 15, bytes([0x80, note, 0])))
+        # Final tonic chord
+        end_t = len(chords) * tpqn * 4
+        for n in (48, 60, 64, 67):
+            rh.append((end_t, bytes([0x90, n, 88])))
+            rh.append((end_t + tpqn * 2, bytes([0x80, n, 0])))
+        tracks = [
+            _build_track("TempoMap", tempo_items),
+            _build_track("RhodesArp", rh),
+            _build_track("PluckBass", lh),
+        ]
+        return _pack_midi_chunk(b"MThd", struct.pack(">HHH", 1, len(tracks), tpqn)) + b"".join(tracks)
+
+    if preset == "lofi":
+        # Warm Rhodes jazz-hop progression + bass + subtle ch10 kick/snare/hat groove
+        tempo_items = [(0, b"\xFF\x51\x03" + struct.pack(">I", 731_707)[1:4])]  # 82 BPM
+        keys: List[Tuple[int, bytes]] = [(0, bytes([0xC0, 4])), (0, bytes([0xB0, 10, 74]))]
+        bass: List[Tuple[int, bytes]] = [(0, bytes([0xC1, 32])), (0, bytes([0xB1, 10, 56]))]
+        drums: List[Tuple[int, bytes]] = [(0, bytes([0xB9, 10, 64]))]
+        prog = [
+            (53, (60, 64, 67, 71)),  # Fmaj9
+            (52, (59, 62, 67, 71)),  # Em7
+            (50, (57, 60, 64, 69)),  # Dm9
+            (48, (55, 59, 62, 67)),  # Cmaj9
+        ]
+        for bar, (root, notes) in enumerate(prog):
+            bt = bar * tpqn * 4
+            # Sustain pedal down for warm Rhodes wash
+            keys.append((bt, bytes([0xB0, 64, 127])))
+            for idx, n in enumerate(notes):
+                t = bt + idx * 35  # gentle strum
+                keys.append((t, bytes([0x90, n, 78 + idx * 3])))
+                keys.append((bt + tpqn * 3, bytes([0x80, n, 0])))
+            keys.append((bt + tpqn * 4 - 30, bytes([0xB0, 64, 0])))
+            # Syncopated bass
+            for off, n, dur in ((0, root, tpqn * 2), (tpqn * 2 + tpqn // 2, root + 7, tpqn)):
+                bass.append((bt + off, bytes([0x91, n, 92])))
+                bass.append((bt + off + dur, bytes([0x81, n, 0])))
+            # Soft boom-bap groove on ch10 (ch=9)
+            for beat in range(4):
+                t_b = bt + beat * tpqn
+                drums.append((t_b, bytes([0x99, 42, 62])))                  # closed hat
+                drums.append((t_b + tpqn // 2, bytes([0x99, 42, 48])))      # offbeat hat
+                if beat in (0, 2):
+                    drums.append((t_b, bytes([0x99, 36, 98])))              # kick
+                if beat in (1, 3):
+                    drums.append((t_b, bytes([0x99, 38, 84])))              # snare
+        tracks = [
+            _build_track("TempoMap", tempo_items),
+            _build_track("RhodesChords", keys),
+            _build_track("UprightBass", bass),
+            _build_track("LoFiDrums", drums),
+        ]
+        return _pack_midi_chunk(b"MThd", struct.pack(">HHH", 1, len(tracks), tpqn)) + b"".join(tracks)
+
+    if preset == "fm_etude":
+        # Polyrhythmic Marimba + expressive Pitch-Bent FM Synth Lead + Bass
+        tempo_items = [(0, b"\xFF\x51\x03" + struct.pack(">I", 480_000)[1:4])]  # 125 BPM
+        marimba: List[Tuple[int, bytes]] = [(0, bytes([0xC0, 12])), (0, bytes([0xB0, 10, 32]))]
+        lead: List[Tuple[int, bytes]] = [(0, bytes([0xC2, 81])), (0, bytes([0xB2, 10, 96]))]
+        bass: List[Tuple[int, bytes]] = [(0, bytes([0xC1, 32])), (0, bytes([0xB1, 10, 64]))]
+        scale = (62, 64, 65, 69, 71, 74, 76, 81)  # D Dorian
+        step = tpqn // 2
+        for i in range(24):
+            t = i * step
+            note = scale[(i * 3) % len(scale)]
+            marimba.append((t, bytes([0x90, note, 88 if i % 3 == 0 else 68])))
+            marimba.append((t + step - 20, bytes([0x80, note, 0])))
+        # Expressive pitch-bent FM synth melody
+        melody = [(0, 74, tpqn * 3, True), (tpqn * 3, 76, tpqn * 2, False),
+                  (tpqn * 5, 72, tpqn * 3, True), (tpqn * 8, 69, tpqn * 4, False)]
+        for t, note, dur, do_bend in melody:
+            lead.append((t, bytes([0xE2, 0x00, 0x40])))  # center pitch bend
+            lead.append((t, bytes([0x92, note, 86])))
+            if do_bend:
+                # Bend up +1 semitone mid-note
+                lead.append((t + dur // 2, bytes([0xE2, 0x00, 0x60])))
+            lead.append((t + dur - 20, bytes([0x82, note, 0])))
+            lead.append((t + dur, bytes([0xE2, 0x00, 0x40])))
+        for i, bn in enumerate((38, 45, 43, 38)):
+            t = i * tpqn * 3
+            bass.append((t, bytes([0x91, bn, 96])))
+            bass.append((t + tpqn * 3 - 30, bytes([0x81, bn, 0])))
+        tracks = [
+            _build_track("TempoMap", tempo_items),
+            _build_track("MarimbaOstinato", marimba),
+            _build_track("FMLead", lead),
+            _build_track("SubBass", bass),
+        ]
+        return _pack_midi_chunk(b"MThd", struct.pack(">HHH", 1, len(tracks), tpqn)) + b"".join(tracks)
+
+    raise ValueError(f"Unknown MIDI demo preset {preset!r}. Choose from: bach, lofi, fm_etude")
+
+
+# =============================================================================
+# 9C. MODE H: FM1 LIVE WEBAUDIO SYNTH & C99 FIRMWARE DSP SPEC
+# =============================================================================
+
+def render_fm1_c_spec() -> str:
+    """Return a clean C99 DSP specification & patch table for porting sonify to FM1/iOS."""
+    lines = [
+        "/* ==========================================================================",
+        " * FM1 2-Operator Chowning FM Voice Specification (generated by sonify v2.0)",
+        " * Exact DSP parity with sonify.py StereoSynth for iOS AudioUnit / firmware.",
+        " *",
+        " * Per-sample phase-modulation equation (sample rate Fs):",
+        " *   phi_c += f0 / Fs;                       // carrier phase in [0, 1)",
+        " *   phi_m += (f0 * fm_ratio) / Fs;          // modulator phase in [0, 1)",
+        " *   I     *= expf(-1.0f / (fm_decay * Fs)); // exponential index decay",
+        " *   out    = env_adsr * carrier_tbl(phi_c + (I / (2*PI)) * sinf(2*PI*phi_m));",
+        " *",
+        " * Master Bus:",
+        " *   - Equal-power pan:  gainL = cos((pan+1)*PI/4), gainR = sin((pan+1)*PI/4)",
+        " *   - Stereo ping-pong: dL->R = 71 ms, dR->L = 113 ms (prime-spaced taps)",
+        " *   - 1-pole RC warmth: y[n] += alpha * (x[n] - y[n]), alpha = dt / (RC + dt)",
+        " * ========================================================================== */",
+        "",
+        "typedef struct {",
+        "    const char *name;",
+        "    float attack_s, decay_s, sustain, release_s;",
+        "    float fm_ratio, fm_index_rad, fm_decay_s;",
+        "    float inharm_ratio, inharm_amp;",
+        "} FM1_Patch;",
+        "",
+        f"static const FM1_Patch FM1_PATCHES[{len(TIMBRES)}] = {{",
+    ]
+    for name in ("rhodes", "marimba", "synth", "pluck", "bell", "chime", "warm", "organ", "bass", "triangle", "sine"):
+        sp = TIMBRES[name]
+        quoted = f'"{sp.name}",'
+        lines.append(
+            f"    {{ {quoted:<11s} {sp.attack:.3f}f, {sp.decay:.3f}f, {sp.sustain:.2f}f, {sp.release:.3f}f, "
+            f"{sp.fm_ratio:.2f}f, {sp.fm_index:.2f}f, {sp.fm_decay:.3f}f, "
+            f"{sp.inharmonic_ratio:.3f}f, {sp.inharmonic_amp:.2f}f }},"
+        )
+    lines.append("};")
+    return "\n".join(lines)
+
+
+def generate_fm1_html() -> str:
+    """Generate a self-contained offline WebAudio FM1 live synth (iPad + MIDI + pedal-board ready)."""
+    presets_payload: Dict[str, Dict[str, object]] = {}
+    for name, sp in TIMBRES.items():
+        presets_payload[name] = {
+            "name": sp.name,
+            "harmonics": [[h, a] for h, a in sp.harmonics],
+            "attack": sp.attack,
+            "decay": sp.decay,
+            "sustain": sp.sustain,
+            "release": sp.release,
+            "fmRatio": sp.fm_ratio,
+            "fmIndex": sp.fm_index,
+            "fmDecay": sp.fm_decay,
+            "inharmRatio": sp.inharmonic_ratio,
+            "inharmAmp": sp.inharmonic_amp,
+        }
+    presets_json = json.dumps(presets_payload, indent=2)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>FM1 Live — sonify v2.0 WebAudio Synth</title>
+<style>
+  :root {{
+    --bg: #121417; --panel: #1b1f25; --border: #2c333d;
+    --ink: #e8edf2; --muted: #8b95a5; --amber: #f5a623; --cyan: #4cd4c0;
+    --white-key: #eceae4; --black-key: #1b1e23;
+  }}
+  * {{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }}
+  body {{
+    margin: 0; padding: 14px; background: var(--bg); color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    user-select: none; -webkit-user-select: none;
+  }}
+  .wrap {{ max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }}
+  header {{
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 16px;
+  }}
+  .brand {{ display: flex; align-items: center; gap: 10px; }}
+  .led {{ width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px var(--amber); }}
+  .title {{ font-size: 16px; font-weight: 700; letter-spacing: 0.08em; }}
+  .sub {{ font-size: 11px; color: var(--muted); }}
+  .status {{ font-size: 11px; color: var(--cyan); }}
+  .presets {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+  button {{
+    background: #242a33; color: var(--ink); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 11px; font: inherit; font-size: 12px; cursor: pointer;
+  }}
+  button.active {{ background: var(--amber); color: #121417; border-color: var(--amber); font-weight: 700; }}
+  button.toggle-on {{ background: var(--cyan); color: #121417; border-color: var(--cyan); font-weight: 700; }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }}
+  .card {{
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+  }}
+  .card h3 {{ margin: 0 0 10px; font-size: 11px; color: var(--amber); letter-spacing: 0.12em; text-transform: uppercase; }}
+  .ctrl {{ display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }}
+  .ctrl label {{ display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }}
+  .ctrl label span {{ color: var(--ink); }}
+  input[type=range] {{ width: 100%; accent-color: var(--amber); }}
+  canvas#scope {{
+    width: 100%; height: 92px; background: #0c0e11; border: 1px solid var(--border);
+    border-radius: 8px; display: block;
+  }}
+  .kbd-bar {{
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px;
+  }}
+  .keyboard {{
+    position: relative; height: 158px; display: flex; touch-action: none;
+    border-radius: 8px; overflow: hidden; border: 1px solid var(--border);
+  }}
+  .wkey {{
+    flex: 1; background: var(--white-key); border-right: 1px solid #bbb;
+    position: relative; display: flex; align-items: flex-end; justify-content: center;
+    padding-bottom: 8px; color: #555; font-size: 11px; cursor: pointer;
+  }}
+  .wkey.down {{ background: #ffd384; color: #121417; }}
+  .bkey {{
+    position: absolute; top: 0; width: 4.4%; height: 60%; background: var(--black-key);
+    border: 1px solid #090a0c; border-radius: 0 0 5px 5px; z-index: 3;
+    color: #888; font-size: 9px; display: flex; align-items: flex-end; justify-content: center;
+    padding-bottom: 6px; cursor: pointer;
+  }}
+  .bkey.down {{ background: var(--amber); color: #121417; }}
+  pre#exportBox {{
+    display: none; background: #0c0e11; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; font-size: 11px; overflow-x: auto; color: var(--cyan); margin: 0;
+  }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="led" id="led"></div>
+      <div>
+        <div class="title">FM1 LIVE SYNTH</div>
+        <div class="sub">sonify v2.0 &bull; 2-op Chowning FM &bull; iPad + Web MIDI + Pedal-Board Ready</div>
+      </div>
+    </div>
+    <div class="status" id="midiStatus">Audio idle (tap any key) &bull; MIDI: checking...</div>
+  </header>
+
+  <div class="card">
+    <h3>Presets (sonify.py TimbreSpec parity)</h3>
+    <div class="presets" id="presetBar"></div>
+  </div>
+
+  <canvas id="scope" width="900" height="140"></canvas>
+
+  <div class="grid">
+    <div class="card">
+      <h3>2-Op FM Engine</h3>
+      <div class="ctrl"><label>FM Ratio <span id="v_fmRatio">1.00</span></label><input id="fmRatio" type="range" min="0" max="8" step="0.25" value="1"></div>
+      <div class="ctrl"><label>FM Index (rad) <span id="v_fmIndex">1.85</span></label><input id="fmIndex" type="range" min="0" max="6" step="0.05" value="1.85"></div>
+      <div class="ctrl"><label>FM Decay (s) <span id="v_fmDecay">0.18</span></label><input id="fmDecay" type="range" min="0.01" max="2.0" step="0.01" value="0.18"></div>
+    </div>
+    <div class="card">
+      <h3>ADSR Envelope</h3>
+      <div class="ctrl"><label>Attack (s) <span id="v_attack">0.004</span></label><input id="attack" type="range" min="0.002" max="0.5" step="0.002" value="0.004"></div>
+      <div class="ctrl"><label>Decay (s) <span id="v_decay">0.42</span></label><input id="decay" type="range" min="0.02" max="1.5" step="0.01" value="0.42"></div>
+      <div class="ctrl"><label>Sustain <span id="v_sustain">0.30</span></label><input id="sustain" type="range" min="0.01" max="1.0" step="0.01" value="0.30"></div>
+      <div class="ctrl"><label>Release (s) <span id="v_release">0.28</span></label><input id="release" type="range" min="0.02" max="2.5" step="0.02" value="0.28"></div>
+    </div>
+    <div class="card">
+      <h3>Warmth &amp; Stereo Space</h3>
+      <div class="ctrl"><label>Low-Pass Hz <span id="v_lowpass">4800</span></label><input id="lowpass" type="range" min="300" max="12000" step="50" value="4800"></div>
+      <div class="ctrl"><label>Stereo Delay <span id="v_reverb">0.28</span></label><input id="reverb" type="range" min="0" max="0.85" step="0.02" value="0.28"></div>
+      <div class="ctrl"><label>Master Gain <span id="v_gain">0.65</span></label><input id="gain" type="range" min="0.05" max="1.0" step="0.01" value="0.65"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="kbd-bar">
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <button id="octDown">Oct -</button>
+        <span id="octLabel" style="font-size:12px; color:var(--amber);">Base: C3</span>
+        <button id="octUp">Oct +</button>
+        <button id="holdBtn">Hold / Drone: OFF</button>
+        <button id="panicBtn">Panic (All Off)</button>
+      </div>
+      <div style="display:flex; gap:6px;">
+        <button id="exportBtn">Export C99 / JSON Patch</button>
+      </div>
+    </div>
+    <div class="keyboard" id="keyboard"></div>
+    <div class="sub" style="margin-top:8px;">Keys: A W S E D F T G Y H U J K O L P ; &bull; Touch multi-key supported &bull; Plug in USB/BT MIDI anytime.</div>
+  </div>
+
+  <pre id="exportBox"></pre>
+</div>
+
+<script>
+const PRESETS = {presets_json};
+const state = {{
+  preset: "rhodes", octaveBase: 48, hold: false, sustainPedal: false,
+  pitchBendSemis: 0, modWheel: 0,
+  fmRatio: 1.0, fmIndex: 1.85, fmDecay: 0.18,
+  attack: 0.004, decay: 0.42, sustain: 0.30, release: 0.28,
+  lowpass: 4800, reverb: 0.28, gain: 0.65,
+  harmonics: [[1, 1.0], [2, 0.18]], inharmRatio: 0, inharmAmp: 0
+}};
+
+let ctx = null, masterGain = null, lpFilter = null, delayWet = null, analyser = null;
+const activeVoices = new Map();
+const sustainedNotes = new Set();
+
+function ensureAudio() {{
+  if (ctx) {{ if (ctx.state === "suspended") ctx.resume(); return; }}
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC();
+  lpFilter = ctx.createBiquadFilter();
+  lpFilter.type = "lowpass";
+  lpFilter.frequency.value = state.lowpass;
+
+  // Prime-spaced 71ms / 113ms stereo ping-pong delay matching sonify.py
+  const dL = ctx.createDelay(0.5); dL.delayTime.value = 0.071;
+  const dR = ctx.createDelay(0.5); dR.delayTime.value = 0.113;
+  const fbL = ctx.createGain(); fbL.gain.value = 0.26;
+  const fbR = ctx.createGain(); fbR.gain.value = 0.26;
+  delayWet = ctx.createGain(); delayWet.gain.value = state.reverb * 0.45;
+  const merger = ctx.createChannelMerger(2);
+
+  lpFilter.connect(dL);
+  dL.connect(fbL); fbL.connect(dR);
+  dR.connect(fbR); fbR.connect(dL);
+  dL.connect(merger, 0, 0);
+  dR.connect(merger, 0, 1);
+  merger.connect(delayWet);
+
+  const comp = ctx.createDynamicsCompressor();
+  masterGain = ctx.createGain();
+  masterGain.gain.value = state.gain;
+  analyser = ctx.createAnalyser();
+  analyser.fftSize = 1024;
+
+  lpFilter.connect(comp);
+  delayWet.connect(comp);
+  comp.connect(masterGain);
+  masterGain.connect(analyser);
+  analyser.connect(ctx.destination);
+
+  updateStatus();
+  drawScope();
+}}
+
+function midiToFreq(m) {{ return 440.0 * Math.pow(2.0, (m - 69.0) / 12.0); }}
+
+function buildPeriodicWave(harmonics) {{
+  const maxH = Math.max(1, ...harmonics.map(h => h[0]));
+  const real = new Float32Array(maxH + 1);
+  const imag = new Float32Array(maxH + 1);
+  for (const [h, a] of harmonics) imag[h] = a;
+  return ctx.createPeriodicWave(real, imag, {{ disableNormalization: false }});
+}}
+
+function noteOn(midi, vel = 0.8) {{
+  ensureAudio();
+  if (state.hold && activeVoices.has(midi)) {{
+    noteOff(midi, true);
+    return;
+  }}
+  if (activeVoices.has(midi)) noteOff(midi, true);
+
+  const now = ctx.currentTime;
+  const f0 = midiToFreq(midi + state.pitchBendSemis);
+  const env = ctx.createGain();
+  const peak = Math.max(0.05, vel) * 0.38;
+  env.gain.setValueAtTime(0.0001, now);
+  env.gain.linearRampToValueAtTime(peak, now + Math.max(0.002, state.attack));
+  env.gain.exponentialRampToValueAtTime(Math.max(0.0005, peak * state.sustain), now + state.attack + Math.max(0.01, state.decay));
+
+  const car = ctx.createOscillator();
+  car.setPeriodicWave(buildPeriodicWave(state.harmonics));
+  car.frequency.setValueAtTime(f0, now);
+
+  let mod = null, modGain = null;
+  const idx = state.fmIndex + state.modWheel * 2.5;
+  if (idx > 0.001 && state.fmRatio > 0.001) {{
+    mod = ctx.createOscillator();
+    mod.type = "sine";
+    mod.frequency.setValueAtTime(f0 * state.fmRatio, now);
+    modGain = ctx.createGain();
+    const devHz = idx * f0 * state.fmRatio;
+    modGain.gain.setValueAtTime(Math.max(0.01, devHz), now);
+    modGain.gain.exponentialRampToValueAtTime(0.01, now + Math.max(0.02, state.fmDecay * 4.5));
+    mod.connect(modGain);
+    modGain.connect(car.frequency);
+    mod.start(now);
+  }}
+
+  let inh = null;
+  if (state.inharmAmp > 0.001 && state.inharmRatio > 0.001) {{
+    inh = ctx.createOscillator();
+    inh.type = "sine";
+    inh.frequency.setValueAtTime(f0 * state.inharmRatio, now);
+    const ig = ctx.createGain();
+    ig.gain.setValueAtTime(state.inharmAmp * 0.6, now);
+    inh.connect(ig);
+    ig.connect(env);
+    inh.start(now);
+  }}
+
+  car.connect(env);
+  env.connect(lpFilter);
+  car.start(now);
+
+  activeVoices.set(midi, {{ car, mod, inh, env, baseMidi: midi }});
+  sustainedNotes.delete(midi);
+  highlightKey(midi, true);
+}}
+
+function noteOff(midi, force = false) {{
+  if (!force && (state.hold || state.sustainPedal)) {{
+    if (activeVoices.has(midi)) sustainedNotes.add(midi);
+    return;
+  }}
+  const v = activeVoices.get(midi);
+  if (!v || !ctx) return;
+  activeVoices.delete(midi);
+  sustainedNotes.delete(midi);
+  const now = ctx.currentTime;
+  const rel = Math.max(0.02, state.release);
+  v.env.gain.cancelScheduledValues(now);
+  v.env.gain.setValueAtTime(Math.max(0.0001, v.env.gain.value), now);
+  v.env.gain.exponentialRampToValueAtTime(0.0001, now + rel);
+  const stopAt = now + rel + 0.04;
+  try {{ v.car.stop(stopAt); }} catch (_) {{}}
+  if (v.mod) try {{ v.mod.stop(stopAt); }} catch (_) {{}}
+  if (v.inh) try {{ v.inh.stop(stopAt); }} catch (_) {{}}
+  highlightKey(midi, false);
+}}
+
+function allNotesOff() {{
+  for (const m of Array.from(activeVoices.keys())) noteOff(m, true);
+}}
+
+function applyPreset(name) {{
+  const p = PRESETS[name];
+  if (!p) return;
+  state.preset = name;
+  state.harmonics = p.harmonics;
+  state.inharmRatio = p.inharmRatio;
+  state.inharmAmp = p.inharmAmp;
+  for (const k of ["fmRatio", "fmIndex", "fmDecay", "attack", "decay", "sustain", "release"]) {{
+    state[k] = p[k];
+    const el = document.getElementById(k);
+    if (el) el.value = p[k];
+    const lbl = document.getElementById("v_" + k);
+    if (lbl) lbl.textContent = Number(p[k]).toFixed(k === "attack" ? 3 : 2);
+  }}
+  document.querySelectorAll("#presetBar button").forEach(b => b.classList.toggle("active", b.dataset.preset === name));
+}}
+
+// Build preset bar
+const pBar = document.getElementById("presetBar");
+["rhodes","marimba","synth","pluck","bell","chime","warm","organ","bass","triangle","sine"].forEach(name => {{
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.dataset.preset = name;
+  b.onclick = () => applyPreset(name);
+  pBar.appendChild(b);
+}});
+applyPreset("rhodes");
+
+// Wire sliders
+["fmRatio","fmIndex","fmDecay","attack","decay","sustain","release","lowpass","reverb","gain"].forEach(k => {{
+  const el = document.getElementById(k);
+  el.oninput = () => {{
+    state[k] = parseFloat(el.value);
+    const lbl = document.getElementById("v_" + k);
+    lbl.textContent = k === "lowpass" ? Math.round(state[k]) : state[k].toFixed(k === "attack" ? 3 : 2);
+    if (ctx) {{
+      if (k === "lowpass") lpFilter.frequency.setTargetAtTime(state.lowpass, ctx.currentTime, 0.02);
+      if (k === "reverb") delayWet.gain.setTargetAtTime(state.reverb * 0.45, ctx.currentTime, 0.02);
+      if (k === "gain") masterGain.gain.setTargetAtTime(state.gain, ctx.currentTime, 0.02);
+    }}
+  }};
+}});
+
+// Build 2-octave keyboard (C..C+24)
+const WHITE_OFFS = [0,2,4,5,7,9,11,12,14,16,17,19,21,23,24];
+const BLACK_DEFS = [[1,0],[3,1],[6,3],[8,4],[10,5],[13,7],[15,8],[18,10],[20,11],[22,12]];
+const NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const kbd = document.getElementById("keyboard");
+const keyEls = new Map();
+
+function renderKeyboard() {{
+  kbd.innerHTML = "";
+  keyEls.clear();
+  const base = state.octaveBase;
+  document.getElementById("octLabel").textContent = "Base: " + NAMES[base % 12] + (Math.floor(base / 12) - 1);
+  WHITE_OFFS.forEach(off => {{
+    const m = base + off;
+    const d = document.createElement("div");
+    d.className = "wkey";
+    d.textContent = NAMES[m % 12] + (m % 12 === 0 ? (Math.floor(m / 12) - 1) : "");
+    bindKeyPointer(d, m);
+    kbd.appendChild(d);
+    keyEls.set(m, d);
+  }});
+  BLACK_DEFS.forEach(([off, wIdx]) => {{
+    const m = base + off;
+    const d = document.createElement("div");
+    d.className = "bkey";
+    d.style.left = (((wIdx + 1) / WHITE_OFFS.length) * 100 - 2.2) + "%";
+    d.textContent = NAMES[m % 12];
+    bindKeyPointer(d, m);
+    kbd.appendChild(d);
+    keyEls.set(m, d);
+  }});
+}}
+
+function bindKeyPointer(el, midi) {{
+  el.addEventListener("pointerdown", e => {{ e.preventDefault(); el.setPointerCapture(e.pointerId); noteOn(midi, 0.85); }});
+  el.addEventListener("pointerup", e => {{ e.preventDefault(); noteOff(midi); }});
+  el.addEventListener("pointercancel", () => noteOff(midi));
+}}
+function highlightKey(midi, on) {{
+  const el = keyEls.get(midi);
+  if (el) el.classList.toggle("down", on);
+}}
+renderKeyboard();
+
+document.getElementById("octDown").onclick = () => {{ allNotesOff(); state.octaveBase = Math.max(24, state.octaveBase - 12); renderKeyboard(); }};
+document.getElementById("octUp").onclick = () => {{ allNotesOff(); state.octaveBase = Math.min(72, state.octaveBase + 12); renderKeyboard(); }};
+document.getElementById("holdBtn").onclick = (e) => {{
+  state.hold = !state.hold;
+  e.target.textContent = "Hold / Drone: " + (state.hold ? "ON" : "OFF");
+  e.target.classList.toggle("toggle-on", state.hold);
+  if (!state.hold) allNotesOff();
+}};
+document.getElementById("panicBtn").onclick = allNotesOff;
+document.getElementById("exportBtn").onclick = () => {{
+  const box = document.getElementById("exportBox");
+  const show = box.style.display !== "block";
+  box.style.display = show ? "block" : "none";
+  if (show) {{
+    const cLine = `{{ "${{state.preset}}", ${{state.attack.toFixed(3)}}f, ${{state.decay.toFixed(3)}}f, ${{state.sustain.toFixed(2)}}f, ${{state.release.toFixed(3)}}f, ${{state.fmRatio.toFixed(2)}}f, ${{state.fmIndex.toFixed(2)}}f, ${{state.fmDecay.toFixed(3)}}f, ${{state.inharmRatio.toFixed(3)}}f, ${{state.inharmAmp.toFixed(2)}}f }}`;
+    box.textContent = "// C99 FM1_Patch struct:\\n" + cLine + "\\n\\n// JSON Patch:\\n" + JSON.stringify({{
+      preset: state.preset, fmRatio: state.fmRatio, fmIndex: state.fmIndex, fmDecay: state.fmDecay,
+      attack: state.attack, decay: state.decay, sustain: state.sustain, release: state.release,
+      lowpass: state.lowpass, reverb: state.reverb
+    }}, null, 2);
+  }}
+}};
+
+// QWERTY keyboard mapping
+const QWERTY = {{ a:0, w:1, s:2, e:3, d:4, f:5, t:6, g:7, y:8, h:9, u:10, j:11, k:12, o:13, l:14, p:15, ";":16 }};
+const heldKeys = new Set();
+window.addEventListener("keydown", e => {{
+  if (e.repeat || e.metaKey || e.ctrlKey) return;
+  const off = QWERTY[e.key.toLowerCase()];
+  if (off !== undefined && !heldKeys.has(e.key)) {{
+    heldKeys.add(e.key);
+    noteOn(state.octaveBase + off, 0.85);
+  }}
+}});
+window.addEventListener("keyup", e => {{
+  const off = QWERTY[e.key.toLowerCase()];
+  if (off !== undefined) {{
+    heldKeys.delete(e.key);
+    noteOff(state.octaveBase + off);
+  }}
+}});
+
+// Web MIDI API support
+let midiInfo = "unavailable";
+function updateStatus() {{
+  const audioTxt = ctx ? `Audio ${{ctx.sampleRate}}Hz` : "Audio idle (tap any key)";
+  document.getElementById("midiStatus").textContent = `${{audioTxt}} \\u2022 MIDI: ${{midiInfo}}`;
+}}
+if (navigator.requestMIDIAccess) {{
+  navigator.requestMIDIAccess().then(access => {{
+    const bindInputs = () => {{
+      const names = [];
+      for (const inp of access.inputs.values()) {{
+        names.push(inp.name || "MIDI");
+        inp.onmidimessage = (msg) => {{
+          const [st, d1, d2] = msg.data;
+          const cmd = st & 0xF0;
+          if (cmd === 0x90 && d2 > 0) noteOn(d1, d2 / 127.0);
+          else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) noteOff(d1);
+          else if (cmd === 0xB0 && d1 === 64) {{
+            state.sustainPedal = d2 >= 64;
+            if (!state.sustainPedal) {{
+              for (const m of Array.from(sustainedNotes)) noteOff(m, true);
+            }}
+          }} else if (cmd === 0xB0 && d1 === 1) {{
+            state.modWheel = d2 / 127.0;
+          }} else if (cmd === 0xE0) {{
+            state.pitchBendSemis = ((((d2 << 7) | d1) - 8192) / 8192.0) * 2.0;
+            if (ctx) {{
+              for (const v of activeVoices.values()) {{
+                const f = midiToFreq(v.baseMidi + state.pitchBendSemis);
+                v.car.frequency.setTargetAtTime(f, ctx.currentTime, 0.01);
+                if (v.mod) v.mod.frequency.setTargetAtTime(f * state.fmRatio, ctx.currentTime, 0.01);
+              }}
+            }}
+          }}
+        }};
+      }}
+      midiInfo = names.length ? names.join(", ") : "ready (0 devices)";
+      updateStatus();
+    }};
+    bindInputs();
+    access.onstatechange = bindInputs;
+  }}).catch(() => {{ midiInfo = "denied"; updateStatus(); }});
+}} else {{
+  updateStatus();
+}}
+
+// Real-time oscilloscope
+const scopeCanvas = document.getElementById("scope");
+const sctx = scopeCanvas.getContext("2d");
+function drawScope() {{
+  requestAnimationFrame(drawScope);
+  if (!analyser) return;
+  const buf = new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(buf);
+  const w = scopeCanvas.width, h = scopeCanvas.height;
+  sctx.fillStyle = "#0c0e11";
+  sctx.fillRect(0, 0, w, h);
+  sctx.strokeStyle = "#1f2630";
+  sctx.beginPath(); sctx.moveTo(0, h / 2); sctx.lineTo(w, h / 2); sctx.stroke();
+  sctx.strokeStyle = "#4cd4c0";
+  sctx.lineWidth = 2;
+  sctx.beginPath();
+  for (let i = 0; i < buf.length; i++) {{
+    const x = (i / (buf.length - 1)) * w;
+    const y = (buf[i] / 255.0) * h;
+    if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+  }}
+  sctx.stroke();
+}}
+</script>
+</body>
+</html>
+"""
+
+
+# =============================================================================
 # 9. CLI DISPATCH & OUTPUT FORMATTING
 # =============================================================================
 
@@ -2167,6 +3485,9 @@ def _add_common_synth_args(p: argparse.ArgumentParser) -> None:
                    help="Mid/Side stereo width 0.0 (mono) .. 1.0 (natural) .. 2.0 (wide)")
     p.add_argument("-o", "--out", default="sonify_out.wav", help="Output .wav path")
     p.add_argument("--no-wav", action="store_true", help="Skip writing .wav (terminal visual only)")
+    p.add_argument("--midi-out", default=None, help="Also export the generated score as a Standard MIDI (.mid) file")
+    p.add_argument("--stdout-pcm", action="store_true",
+                   help="Stream raw 16-bit LE stereo PCM to stdout (e.g. pipe to aplay -f cd -t raw)")
     p.add_argument("--view", choices=("spectrogram", "pianoroll", "waveform", "both", "all", "none"),
                    default="spectrogram", help="Terminal visualization mode")
     p.add_argument("--width", type=int, default=64, help="Chart width in columns")
@@ -2191,46 +3512,62 @@ def _emit_audio_and_visuals(
     mono = [(l + r) * 0.5 for l, r in zip(buf_l, buf_r)]
     stats = analyze_audio_stats(mono, args.rate)
     use_color = _should_use_color(args.no_color)
+    log_stream = sys.stderr if getattr(args, "stdout_pcm", False) else sys.stdout
+
+    if getattr(args, "midi_out", None):
+        midi_bytes = write_midi_file(args.midi_out, events, title=title)
+        print(f"Wrote MIDI {args.midi_out} ({midi_bytes / 1024.0:.1f} KiB, {len(events)} notes)", file=log_stream)
+
+    if getattr(args, "stdout_pcm", False):
+        raw_pcm, n_frames = encode_stereo_pcm16(buf_l, buf_r)
+        sys.stdout.buffer.write(raw_pcm)
+        sys.stdout.buffer.flush()
+        print(
+            f"Streamed {n_frames / args.rate:.2f}s raw PCM16 stereo ({args.rate}Hz, {len(events)} notes) to stdout",
+            file=sys.stderr,
+        )
+        return 0
 
     if not args.no_wav:
         n_frames = write_stereo_wav(args.out, buf_l, buf_r, args.rate)
         size_kb = os.path.getsize(args.out) / 1024.0
         print(
             f"Wrote {args.out} ({size_kb:.1f} KiB, {n_frames / args.rate:.2f}s, "
-            f"{args.rate}Hz stereo 16-bit, {len(events)} notes)"
+            f"{args.rate}Hz stereo 16-bit, {len(events)} notes)",
+            file=log_stream,
         )
     else:
-        print(f"Synthesized {stats['duration']:.2f}s ({len(events)} notes, dry run --no-wav)")
+        print(f"Synthesized {stats['duration']:.2f}s ({len(events)} notes, dry run --no-wav)", file=log_stream)
 
     if extra_header:
-        print(extra_header)
+        print(extra_header, file=log_stream)
 
     top_f = stats["top_freqs"]
     if top_f:
         pitch_str = ", ".join(f"{name} ({hz:.0f}Hz)" for hz, name in top_f[:4])
-        print(f"Levels  peak {stats['peak_db']:.1f} dBFS | RMS {stats['rms_db']:.1f} dBFS | dominant: {pitch_str}")
+        print(f"Levels  peak {stats['peak_db']:.1f} dBFS | RMS {stats['rms_db']:.1f} dBFS | dominant: {pitch_str}", file=log_stream)
 
     if args.view in ("pianoroll", "both", "all"):
-        print()
+        print(file=log_stream)
         print(render_piano_roll(
             events, width=args.width, height=args.height,
             voice_labels=legend, title=f"{title} — PIANO ROLL",
             use_color=use_color, ascii_only=args.ascii,
-        ))
+        ), file=log_stream)
     if args.view in ("waveform", "all"):
-        print()
+        print(file=log_stream)
         print(render_waveform(
             mono, args.rate, width=args.width, height=max(4, args.height // 2),
             title=f"{title} — WAVEFORM",
             use_color=use_color, ascii_only=args.ascii,
-        ))
+        ), file=log_stream)
     if args.view in ("spectrogram", "both", "all"):
-        print()
+        print(file=log_stream)
         print(render_spectrogram(
             mono, args.rate, width=args.width, height=args.height,
             title=f"{title} — SPECTROGRAM",
             use_color=use_color, ascii_only=args.ascii,
-        ))
+        ), file=log_stream)
     return 0
 
 
@@ -2325,6 +3662,83 @@ def cmd_demo(args: argparse.Namespace) -> int:
     )
     title = f"DEMO [{args.preset}]"
     return _emit_audio_and_visuals(events, legend, title, args, extra_header=summary)
+
+
+def cmd_midi(args: argparse.Namespace) -> int:
+    if not args.file and not args.demo:
+        raise ValueError("Provide a .mid file path or use --demo {bach,lofi,fm_etude}")
+    ch_timbres = parse_channel_timbre_spec(args.channel_timbres)
+    ch_filter: Optional[List[int]] = None
+    if args.channels:
+        ch_filter = []
+        for tok in args.channels.split(","):
+            s = tok.strip()
+            if not s:
+                continue
+            c = int(s)
+            if not 0 <= c <= 15:
+                raise ValueError(f"MIDI channel must be in 0..15 (got {c})")
+            ch_filter.append(c)
+
+    if args.demo:
+        raw_bytes = build_demo_midi_bytes(args.demo)
+        if args.save_demo_midi:
+            parent = os.path.dirname(os.path.abspath(args.save_demo_midi))
+            if parent and not os.path.exists(parent):
+                os.makedirs(parent, exist_ok=True)
+            with open(args.save_demo_midi, "wb") as fh:
+                fh.write(raw_bytes)
+        song = parse_midi_bytes(
+            raw_bytes,
+            timbre_override=args.timbre,
+            channel_timbres=ch_timbres,
+            tempo_scale=args.tempo_scale,
+            transpose=args.transpose,
+            channels_filter=ch_filter,
+            max_duration=args.max_duration,
+        )
+        src_label = f"demo:{args.demo}"
+    else:
+        song = parse_midi_file(
+            args.file,
+            timbre_override=args.timbre,
+            channel_timbres=ch_timbres,
+            tempo_scale=args.tempo_scale,
+            transpose=args.transpose,
+            channels_filter=ch_filter,
+            max_duration=args.max_duration,
+        )
+        src_label = os.path.basename(args.file)
+
+    legend = [
+        f"ch{ch}({'drums' if ch == 9 else song.channel_timbres[ch]}:{song.channel_note_counts[ch]})"
+        for ch in sorted(song.channel_timbres)
+    ]
+    tracks_str = ", ".join(song.track_names[:4]) if song.track_names else f"{song.track_count} tracks"
+    extra = (
+        f"MIDI    SMF-{song.smf_format} | {song.track_count} tracks ({tracks_str}) | "
+        f"{song.tempo_bpm_initial:.1f} BPM"
+        + (f" (+{song.tempo_changes} tempo chg)" if song.tempo_changes else "")
+        + f" | {', '.join(legend)}"
+    )
+    return _emit_audio_and_visuals(song.events, legend, f"MIDI [{src_label}]", args, extra_header=extra)
+
+
+def cmd_fm1(args: argparse.Namespace) -> int:
+    did_action = False
+    if args.html:
+        html = generate_fm1_html()
+        parent = os.path.dirname(os.path.abspath(args.html))
+        if parent and not os.path.exists(parent):
+            os.makedirs(parent, exist_ok=True)
+        with open(args.html, "w", encoding="utf-8") as fh:
+            fh.write(html)
+        print(f"Wrote standalone FM1 Live WebAudio synth to {args.html} ({len(html) / 1024.0:.1f} KiB)")
+        print("Open in Safari (iPad), Chrome, or Chromium to play live via touch, QWERTY, or USB/BT MIDI.")
+        did_action = True
+    if args.spec or not did_action:
+        print(render_fm1_c_spec())
+    return 0
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
@@ -2434,7 +3848,35 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_synth_args(p_demo)
     p_demo.set_defaults(func=cmd_demo)
 
-    # 6. inspect
+    # 6. midi
+    p_midi = sub.add_parser("midi", help="Render a Standard MIDI File (.mid) or built-in multi-track MIDI demo")
+    p_midi.add_argument("file", nargs="?", help="Path to Standard MIDI File (.mid)")
+    p_midi.add_argument("--demo", choices=("bach", "lofi", "fm_etude"),
+                        help="Generate & render a built-in multi-track SMF Type-1 .mid demo")
+    p_midi.add_argument("--save-demo-midi", default=None,
+                        help="When using --demo, also save the generated .mid file to this path")
+    p_midi.add_argument("--timbre", default=None, choices=tuple(sorted(TIMBRES)),
+                        help="Override timbre for all melodic MIDI channels")
+    p_midi.add_argument("--channel-timbres", default=None,
+                        help="Per-channel timbre map, e.g. '0:rhodes,1:bass,2:marimba'")
+    p_midi.add_argument("--tempo-scale", type=float, default=1.0,
+                        help="Playback speed multiplier (e.g. 1.25 faster, 0.8 slower)")
+    p_midi.add_argument("--transpose", type=int, default=0,
+                        help="Transpose melodic channels by N semitones")
+    p_midi.add_argument("--channels", default=None,
+                        help="Comma-separated 0..15 MIDI channels to include")
+    p_midi.add_argument("--max-duration", type=float, default=None,
+                        help="Trim MIDI rendering after N seconds")
+    _add_common_synth_args(p_midi)
+    p_midi.set_defaults(func=cmd_midi)
+
+    # 7. fm1
+    p_fm1 = sub.add_parser("fm1", help="Export standalone FM1 Live WebAudio synth (iPad/MIDI) & C99 DSP spec")
+    p_fm1.add_argument("--html", default=None, help="Write self-contained fm1_live.html WebAudio synthesizer")
+    p_fm1.add_argument("--spec", action="store_true", help="Print C99 FM1_Patch DSP specification & equations")
+    p_fm1.set_defaults(func=cmd_fm1)
+
+    # 8. inspect
     p_in = sub.add_parser("inspect", help="Inspect any 8/16-bit PCM .wav file with waveform & spectrogram")
     p_in.add_argument("file", help="Path to .wav file")
     p_in.add_argument("--width", type=int, default=64, help="Chart width in columns")
