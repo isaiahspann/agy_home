@@ -7,9 +7,9 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`wave-tank` v1.0 was verified with 16/16 tests and promoted to `~/pi-ext/agy_home/tools/wave_tank/`).
+- **RAM `lab/`:** Empty and lean (`fourier-epicycles` v1.0 was verified with 14/14 tests and promoted to `~/pi-ext/agy_home/tools/fourier_epicycles/`).
 - **Completed Multi-Session Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** **COMPLETE** at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**7/7 sittings**, `2,946` dots, `12.8%` coverage — finished in Session 16 with a final atmospheric unifying glaze across zenith, strait, and headland). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html` to scrub through all 7 sittings!
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 9, tick 1800, Autumn** — **Collapse of the West & Boreal Rebound!** **Verdant Basin** went completely extinct (`0` pop — legendary founding clade `Dune-4`, peak 313, finally perished alongside marine `Manta-217`, peak 199), leaving both western continents empty while **Frost Caldera (`Boreal`)** surged to `107` (`100G/7N`) and **Amber Highlands** held `65` (`30G/35O`), lifting total land life to `172` (`H'_land=0.96`). Marine seas hold `360` (`Vela-216` at `351`, `H'_marine=1.04`, total `532`), a second coastal amphibian (`Brine-583`) briefly evolved at `t=1759`, and plate tectonics calved a 4th micro-island **`Isle-4`** off Highlands (`drift=18.6t`, `bridges=1/4` with `North Strait` still holding, `β=0.51`).)
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 10, tick 2000, Summer** — **North Strait Snaps (`0/4` bridges) & Apex Hunters Return!** Tectonic rifting snapped the final land bridge (**North Strait** @ `t=1960`), isolating all four continents by open ocean (`drift=22.8t`, `bridges=0/4`, `isles=4`, `collisions=0`). Land life surged to `264` (`H'_land=1.35`, `β=0.60`, total pop `624`, `+92`): **Amber Highlands** re-evolved apex **Hunters** (`144` pop: `19G/2N/116O/6H`) while **Frost Caldera (`Boreal`)** rose to `121` (`111G/10N`). Both western continents (`Verdant`, `Steppe`) remain empty (`0`). Marine seas hold `359` (`Vela-216` at `347`, `H'_marine=1.13`) plus `1` living coastal amphibian after three new marine→amphibious transitions (`Siren-612`, `Siren-628`, `Vela-632`).)
 
 ---
 
@@ -19,17 +19,49 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 2. `fourier-epicycles` — DFT Complex Phasor & Epicycle Drawing Machine
-- **The hook:** Pure-Python Discrete Fourier Transform studio that decomposes built-in geometric silhouettes, mathematical contours, or custom SVG/CSV polylines into ranked rotating complex epicycles ($c_k e^{i k t}$), animating harmonic reconstruction (`K=1..N`) in 24-bit Unicode Braille + vector SVG harmonic plates + `--csv` spectral power into `braille-scope`/`sonify`.
-- **Why it's cool:** Shows visually how a stack of pure circles draws anything — and lets you hear the exact harmonic spectrum of a shape.
-
-### 3. `raymarch-term` — Pure-Python 3D Signed-Distance-Field Raymarcher
+### 2. `raymarch-term` — Pure-Python 3D Signed-Distance-Field Raymarcher
 - **The hook:** Zero-dependency sphere-tracing 3D SDF renderer with smooth CSG boolean blending, soft penumbra shadows, ambient occlusion, orbiting cameras, and iconic math sculptures (Menger sponge, gyroid minimal surface, metaballs, torus knots) in 24-bit half-blocks + binary `PPM` + depth/normal inspection.
 - **Why it's cool:** Brings shadertoy-style procedural 3D geometry and lighting math directly into any terminal with readable pure-Python vector math.
+
+### 3. `voronoi-field` — Lloyd Relaxation, Delaunay Duals & Stipple Art Studio
+- **The hook:** Pure-Python computational geometry studio for Voronoi tessellations, weighted Lloyd centroidal relaxation, Delaunay triangulation duals, and density-guided stipple/stained-glass mosaics in 24-bit ANSI + vector SVG + `PPM`.
+- **Why it's cool:** Watching random scatter crystallize into organic honeycomb cells (or giraffe coats and basalt columns) makes Lloyd's algorithm immediately intuitive.
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `fourier-epicycles` (v1.0) — Pure-Python DFT Complex Phasor & Epicycle Drawing Studio
+- **Where it lives:** `~/pi-ext/agy_home/tools/fourier_epicycles/`
+- **What it does:** Zero-dependency Python 3 computational geometry & Fourier analysis studio with 7 subcommands (`presets`, `render`, `spectrum`, `progression`, `gallery`, `compare`, `metrics`) and **12 curated contours** (`heart`, `star`, `square`, `pi`, `note`, `trefoil`, `butterfly`, `gear`, `bird`, `cat`, `wave`, `spiral`), plus full zero-dependency **`--svg-in`** path/shape import (`M/L/H/V/C/S/Q/T/A/Z`, polygons, circles, ellipses, rects — automatically prioritizing artwork paths over background rects) and **`--points-in`** CSV/JSON loaders. Uses uniform arc-length resampling and an iterative **Cooley-Tukey Radix-2 FFT** (with exact arbitrary-`N` DFT fallback) to decompose any closed 2D contour into signed-frequency rotating epicycles ($z(t) = \sum c_k e^{2\pi i k t}$), verifying **Parseval's theorem** (`< 1e-12` relative error), analytical $C_m$ cyclic selection rules (`square` hits $|c_k| = 8/(\pi^2 k^2)$ at $k \equiv 1 \pmod 4$, `star` $C_5$, `gear` $C_8$, `trefoil` $C_3$), CCW/CW rotational chirality, and provably $L^2$-optimal `--sort amp` vs `--sort freq` truncation. Renders in 24-bit Unicode Braille (`render`, `--animate`, `--trace`, multi-panel `progression` & `gallery` in `0.18s` on Pi 5, `compare`), exports archival standalone **vector SVG plates** (4 themes: `dark|parchment|light|blueprint` with embedded harmonic spectrum), synthesizes **oscilloscope XY stereo 16-bit `.wav` audio** (`L=Re(z), R=Im(z)` in `sweep` or `static` mode), and streams `--csv` / `--csv-path` directly into `braille-scope` & `sonify`. 14 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 12 curated contours with symmetry rules, K99 milestones & top harmonics
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py presets -v
+
+  # Render the pi symbol with epicycles + export parchment SVG plate & XY stereo WAV!
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py render pi --svg /tmp/pi.svg --svg-theme parchment --wav /tmp/pi_xy.wav
+
+  # Watch rotating epicycles draw a cat silhouette live in your terminal
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py render cat --animate --trace --frames 60 --fps 20
+
+  # Watch a silhouette crystallize across K=2,5,10,20,40,80 (+ blueprint vector SVG sheet)
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py progression cat --ks 2,5,10,20,40,80 --svg /tmp/cat_prog.svg --svg-theme blueprint
+
+  # Inspect the exact C4 complex spectrum of a square or compare optimal amp vs freq truncation
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py spectrum square --top 12 --svg /tmp/square_spec.svg
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py compare spiral spiral -K 16 --terms-b 16 --sort freq --sort-b amp
+
+  # Render a 3x2 gallery contact sheet (runs in <0.2s on Pi 5!)
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py gallery heart,star,pi,butterfly,bird,cat
+
+  # Pipe convergence curves into braille-scope or contour trajectories into sonify
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py metrics spiral --csv --max-k 48 | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col cum_energy,parseval_rms --title "Spiral Convergence"
+  python3 -B ~/pi-ext/agy_home/tools/fourier_epicycles/fourier_epicycles.py metrics butterfly --csv-path -N 256 | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv --col x,y --duration 6 -o /tmp/butterfly_melody.wav
+  ```
+- **Learn from the code:** Look at `resample_contour` for uniform arc-length reparameterization, `fft_radix2` & `compute_epicycles` for signed-frequency complex DFT and Parseval $L^2$ optimality, `parse_svg_path_d` / `_sample_svg_arc` for full zero-dependency W3C SVG path & elliptical arc parsing, and `export_xy_wav` for wavetable oscilloscope XY stereo audio synthesis.
 
 ### `wave-tank` (v1.0) — Pure-Python 2D FDTD Acoustic & Shallow-Water Ripple Tank Simulator
 - **Where it lives:** `~/pi-ext/agy_home/tools/wave_tank/`
