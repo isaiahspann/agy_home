@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit and CLI tests for terrarium.py (v2.0 Continental Archipelago + Toroid)."""
+"""Unit and CLI tests for terrarium.py (v3.0 Continental Archipelago + Marine Ecosystem)."""
 
 from __future__ import annotations
 
@@ -36,6 +36,12 @@ class TestEncodingAndHelpers(unittest.TestCase):
         self.assertEqual(T.classify_guild({**base, "diet": 0.20, "speed": 0.70}), "nomad")
         self.assertEqual(T.classify_guild({**base, "diet": 0.48, "speed": 0.80}), "omnivore")
         self.assertEqual(T.classify_guild({**base, "diet": 0.75, "speed": 0.20}), "hunter")
+        # Marine & amphibious guilds (v3.0)
+        self.assertEqual(T.classify_guild({**base, "diet": 0.10, "speed": 0.30}, aquatic=0.90), "drifter")
+        self.assertEqual(T.classify_guild({**base, "diet": 0.15, "speed": 0.70}, aquatic=0.90), "swimmer")
+        self.assertEqual(T.classify_guild({**base, "diet": 0.48, "speed": 0.40}, aquatic=0.85), "benthic")
+        self.assertEqual(T.classify_guild({**base, "diet": 0.78, "speed": 0.65}, aquatic=0.95), "leviathan")
+        self.assertEqual(T.classify_guild({**base, "diet": 0.25, "speed": 0.50}, aquatic=0.50), "amphibian")
 
     def test_shannon_entropy_math(self) -> None:
         self.assertAlmostEqual(T.shannon_entropy([0, 0, 0, 0]), 0.0)
@@ -126,7 +132,8 @@ class TestArchipelagoGeometryAndPhysics(unittest.TestCase):
 
     def test_archipelago_creatures_stay_on_land(self) -> None:
         w = T.TerrariumWorld.create(
-            name="ArchLand", seed=99, width=64, height=32, init_pop=48, topology="archipelago"
+            name="ArchLand", seed=99, width=64, height=32, init_pop=48,
+            topology="archipelago", marine=False,
         )
         for _ in range(80):
             w.step_tick()
@@ -137,6 +144,122 @@ class TestArchipelagoGeometryAndPhysics(unittest.TestCase):
                     T.REGION_WATER,
                     f"Creature #{c.id} stepped into ocean at ({c.x},{c.y})!",
                 )
+
+    def test_marine_bathymetry_and_currents_deterministic(self) -> None:
+        reg, _, _ = T.build_archipelago_map(64, 32, seed=77)
+        d1, ld1, f1, c1, cx1, cy1 = T.build_marine_map(64, 32, 77, reg)
+        d2, ld2, f2, c2, cx2, cy2 = T.build_marine_map(64, 32, 77, reg)
+        self.assertEqual((d1, ld1, f1, c1, cx1, cy1), (d2, ld2, f2, c2, cx2, cy2))
+
+        shelf_n = 0
+        pelagic_n = 0
+        coast_land_n = 0
+        inland_n = 0
+        for i, r in enumerate(reg):
+            if r != T.REGION_WATER:
+                self.assertEqual(d1[i], 0)
+                self.assertGreaterEqual(ld1[i], 1)
+                self.assertEqual(f1[i], 0.0)
+                self.assertEqual(c1[i], 0)
+                self.assertEqual(cx1[i], 0.0)
+                self.assertEqual(cy1[i], 0.0)
+                if ld1[i] <= T.COAST_MOIST_DEPTH:
+                    coast_land_n += 1
+                else:
+                    inland_n += 1
+            else:
+                self.assertGreaterEqual(d1[i], 1)
+                self.assertEqual(ld1[i], 0)
+                self.assertGreater(f1[i], 0.0)
+                self.assertGreater(c1[i], 0)
+                if d1[i] <= T.SHELF_MAX_DEPTH:
+                    shelf_n += 1
+                else:
+                    pelagic_n += 1
+        self.assertGreater(shelf_n, 0)
+        self.assertGreater(pelagic_n, 0)
+        self.assertGreater(coast_land_n, 0)
+        self.assertGreater(inland_n, 0)
+
+    def test_marine_habitat_boundary_invariants(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="ArchSea", seed=101, width=64, height=32, init_pop=36,
+            topology="archipelago", marine=True, marine_pop=36,
+        )
+        self.assertTrue(w.marine)
+        self.assertGreater(w.land_pop(), 0)
+        self.assertGreater(w.marine_pop(), 0)
+        self.assertGreater(w.mean_kelp(), 0.0)
+
+        for _ in range(90):
+            w.step_tick()
+            for c in w.creatures:
+                self.assertTrue(0 <= c.x < w.width and 0 <= c.y < w.height)
+                idx = c.y * w.width + c.x
+                reg = w.region[idx]
+                if c.domain == "land":
+                    self.assertNotEqual(reg, T.REGION_WATER, f"Land creature #{c.id} entered ocean!")
+                elif c.domain == "marine":
+                    self.assertEqual(reg, T.REGION_WATER, f"Marine creature #{c.id} beached on land!")
+                else:
+                    # Amphibians stay within the coastal ecotone (shelf depth <= 2 or moist shore <= 3)
+                    if reg == T.REGION_WATER:
+                        self.assertLessEqual(
+                            w.water_depth[idx], T.SHELF_MAX_DEPTH,
+                            f"Amphibian #{c.id} entered deep pelagic water!",
+                        )
+                    else:
+                        self.assertLessEqual(
+                            w.land_depth[idx], T.COAST_MOIST_DEPTH,
+                            f"Amphibian #{c.id} wandered into dry continental interior!",
+                        )
+
+    def test_marine_snow_scavenging_and_kelp_regrowth(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="MarineSnow", seed=33, width=48, height=24, init_pop=8,
+            topology="archipelago", marine=True, marine_pop=12,
+        )
+        sea_creatures = [c for c in w.creatures if c.domain == "marine"]
+        self.assertGreater(len(sea_creatures), 0)
+        benthic = sea_creatures[0]
+        benthic.genome.update({"diet": 0.54, "speed": 0.10, "explore": 0.0, "size": 0.52})
+        benthic.energy = 20.0
+        w.creatures = [benthic]
+        idx = benthic.y * w.width + benthic.x
+        w.food[idx] = 0
+        w._deposit_carrion(benthic.x, benthic.y, 16.0)
+        before_snow = w.carrion[idx]
+
+        rep = w.run_epoch(2, allow_reseed=False)
+        self.assertGreater(rep.marine_scavenge_meals, 0)
+        self.assertGreater(benthic.energy, 20.0)
+        self.assertLess(w.carrion.get(idx, 0.0), before_snow)
+
+        # Marine snow decomposition returns nutrients to local ocean plankton
+        w.creatures.clear()
+        water_idx = w.water_indices[0]
+        wx, wy = water_idx % w.width, water_idx // w.width
+        w.food[water_idx] = 0
+        w._deposit_carrion(wx, wy, 2.5)
+        for _ in range(45):
+            w._decay_carrion()
+        self.assertNotIn(water_idx, w.carrion)
+        self.assertGreaterEqual(w.food[water_idx], 1)
+
+    def test_marine_spore_reseed_independent_of_land(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="SeaReseed", seed=19, width=48, height=24, init_pop=16,
+            topology="archipelago", marine=True, marine_pop=16,
+        )
+        # Wipe out only marine & amphibious life; land survives!
+        w.creatures = [c for c in w.creatures if c.domain == "land"]
+        self.assertEqual(w.marine_pop(), 0)
+        rep = w.run_epoch(1, allow_reseed=True)
+        self.assertEqual(len(rep.marine_reseeds), 1)
+        self.assertGreater(w.marine_pop(), 0)
+        for c in w.creatures:
+            if c.domain == "marine":
+                self.assertEqual(w.region[c.y * w.width + c.x], T.REGION_WATER)
 
     def test_carrion_scavenging_and_decay(self) -> None:
         w = T.TerrariumWorld.create(name="Scav", seed=12, width=32, height=16, init_pop=8, topology="toroid")
@@ -164,7 +287,7 @@ class TestArchipelagoGeometryAndPhysics(unittest.TestCase):
 
     def test_cross_isthmus_migration_event(self) -> None:
         w = T.TerrariumWorld.create(
-            name="Cross", seed=42, width=48, height=24, init_pop=16, topology="archipelago"
+            name="Cross", seed=42, width=48, height=24, init_pop=16, topology="archipelago", marine=False
         )
         # Find a bridge tile adjacent to REGION_STEPPE (2) and place a creature originating on Verdant (1).
         target_pos = None
@@ -209,9 +332,17 @@ class TestArchipelagoGeometryAndPhysics(unittest.TestCase):
 
 class TestSimulationAndPersistence(unittest.TestCase):
     def test_seeded_determinism(self) -> None:
-        for topo, w, h in (("toroid", 48, 24), ("archipelago", 64, 32)):
-            w1 = T.TerrariumWorld.create(name="Det", seed=2026, width=w, height=h, init_pop=32, topology=topo)
-            w2 = T.TerrariumWorld.create(name="Det", seed=2026, width=w, height=h, init_pop=32, topology=topo)
+        for topo, marine, w, h in (
+            ("toroid", False, 48, 24),
+            ("archipelago", False, 64, 32),
+            ("archipelago", True, 64, 32),
+        ):
+            w1 = T.TerrariumWorld.create(
+                name="Det", seed=2026, width=w, height=h, init_pop=32, topology=topo, marine=marine
+            )
+            w2 = T.TerrariumWorld.create(
+                name="Det", seed=2026, width=w, height=h, init_pop=32, topology=topo, marine=marine
+            )
             rep1 = w1.run_epoch(60)
             rep2 = w2.run_epoch(60)
             self.assertEqual(rep1.end_pop, rep2.end_pop)
@@ -220,12 +351,20 @@ class TestSimulationAndPersistence(unittest.TestCase):
             self.assertEqual(w1.to_dict(), w2.to_dict())
 
     def test_lossless_json_roundtrip_matches_unbroken_run(self) -> None:
-        for topo, w, h in (("toroid", 48, 24), ("archipelago", 64, 32)):
-            w_full = T.TerrariumWorld.create(name="Split", seed=77, width=w, height=h, init_pop=32, topology=topo)
+        for topo, marine, w, h in (
+            ("toroid", False, 48, 24),
+            ("archipelago", False, 64, 32),
+            ("archipelago", True, 64, 32),
+        ):
+            w_full = T.TerrariumWorld.create(
+                name="Split", seed=77, width=w, height=h, init_pop=32, topology=topo, marine=marine
+            )
             for _ in range(80):
                 w_full.step_tick()
 
-            w_split = T.TerrariumWorld.create(name="Split", seed=77, width=w, height=h, init_pop=32, topology=topo)
+            w_split = T.TerrariumWorld.create(
+                name="Split", seed=77, width=w, height=h, init_pop=32, topology=topo, marine=marine
+            )
             for _ in range(40):
                 w_split.step_tick()
 
@@ -241,34 +380,59 @@ class TestSimulationAndPersistence(unittest.TestCase):
             self.assertEqual(w_full.food, w_loaded.food)
             self.assertEqual(w_full.carrion, w_loaded.carrion)
             self.assertEqual(w_full.total_crossings, w_loaded.total_crossings)
+            self.assertEqual(w_full.total_amphibious_crossings, w_loaded.total_amphibious_crossings)
             self.assertEqual(
                 [c.to_dict() for c in w_full.creatures],
                 [c.to_dict() for c in w_loaded.creatures],
             )
             self.assertEqual(w_full.history, w_loaded.history)
 
-    def test_v1_schema_backward_compatibility(self) -> None:
-        # Simulate a minimal v1.0 JSON payload without topology, carrion, or continent fields.
+    def test_v1_and_v2_schema_backward_compatibility(self) -> None:
+        # 1. Minimal v1.0 toroid JSON payload
         w_orig = T.TerrariumWorld.create(name="Legacy", seed=55, width=32, height=16, init_pop=16, topology="toroid")
         raw = w_orig.to_dict()
         raw["schema_version"] = 1
         raw.pop("topology")
+        raw.pop("marine")
         raw.pop("carrion")
         raw.pop("total_crossings")
         for c in raw["creatures"]:
             c.pop("continent", None)
+            c.pop("aquatic", None)
         for rec in raw["clades"].values():
             rec.pop("home_continent", None)
             rec.pop("visited_continents", None)
+            rec.pop("founder_aquatic", None)
 
         loaded = T.TerrariumWorld.from_dict(raw)
         self.assertEqual(loaded.topology, "toroid")
+        self.assertFalse(loaded.marine)
         self.assertEqual(loaded.carrion, {})
         rep = loaded.run_epoch(20)
         self.assertEqual(rep.end_tick, 20)
 
+        # 2. v2.0 archipelago JSON payload (no marine fields) -> loads cleanly and can run seed_marine()
+        w_v2 = T.TerrariumWorld.create(
+            name="ArchV2", seed=66, width=48, height=24, init_pop=24, topology="archipelago", marine=False
+        )
+        raw2 = w_v2.to_dict()
+        raw2["schema_version"] = 2
+        raw2.pop("marine")
+        loaded2 = T.TerrariumWorld.from_dict(raw2)
+        self.assertEqual(loaded2.topology, "archipelago")
+        self.assertFalse(loaded2.marine)
+        loaded2.run_epoch(10)
+        self.assertEqual(loaded2.marine_pop(), 0)
+        spawned = loaded2.seed_marine(init_pop=18, record_event=True)
+        self.assertTrue(loaded2.marine)
+        self.assertEqual(sum(spawned.values()), 18)
+        loaded2.run_epoch(15)
+        self.assertGreater(loaded2.marine_pop(), 0)
+
     def test_spore_bank_reseeds_on_extinction(self) -> None:
-        w = T.TerrariumWorld.create(name="Spore", seed=9, width=48, height=24, init_pop=20, topology="archipelago")
+        w = T.TerrariumWorld.create(
+            name="Spore", seed=9, width=48, height=24, init_pop=20, topology="archipelago", marine=False
+        )
         w.creatures.clear()
 
         w.step_tick(allow_reseed=False)
@@ -354,21 +518,26 @@ class TestRenderingAndDispatch(unittest.TestCase):
             if topo == "archipelago":
                 self.assertIn("Continents", plain_view)
 
-    def test_heatmap_rendering_flora_fertility_and_biome(self) -> None:
-        w = T.TerrariumWorld.create(name="Heat", seed=42, width=48, height=24, init_pop=24, topology="archipelago")
+    def test_heatmap_rendering_flora_fertility_biome_and_currents(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="Heat", seed=42, width=48, height=24, init_pop=24, topology="archipelago", marine=True
+        )
         valid_unicode = (
             set(T.HEATMAP_CHARS_UNICODE)
             | set(T.HEATMAP_GUILD_GLYPHS.values())
             | set(T.HEATMAP_BIOME_CHARS_UNICODE.values())
-            | {"·", "═"}
+            | set(T.CURRENT_ARROWS_UNICODE.values())
+            | {"·", "═", "≈"}
         )
         valid_ascii = (
             set(T.HEATMAP_CHARS_ASCII)
-            | {"g", "n", "o", "H", "~", "="}
+            | set(T.ASCII_GUILD_GLYPHS.values())
             | set(T.HEATMAP_BIOME_CHARS_ASCII.values())
+            | set(T.CURRENT_ARROWS_ASCII.values())
+            | {"~", "="}
         )
 
-        for mode in ("flora", "fertility", "biome"):
+        for mode in ("flora", "fertility", "biome", "currents"):
             uni_lines = T.render_heatmap_grid(w, mode=mode, use_color=False, ascii_mode=False)
             self.assertEqual(len(uni_lines), 24 // 4)
             self.assertTrue(all(len(ln) == 48 // 2 for ln in uni_lines))
@@ -427,13 +596,14 @@ class TestRenderingAndDispatch(unittest.TestCase):
         self.assertIn("Branch-2", peak_tree)
         self.assertNotIn("Twig-3", peak_tree)
 
-    def test_dispatch_contains_metrics_continents_and_snapshot(self) -> None:
-        w = T.TerrariumWorld.create(name="Field", seed=12, width=48, height=24, init_pop=24, topology="archipelago")
+    def test_dispatch_contains_metrics_continents_marine_and_snapshot(self) -> None:
+        w = T.TerrariumWorld.create(name="Field", seed=12, width=48, height=24, init_pop=24, topology="archipelago", marine=True)
         rep = w.run_epoch(40)
         dispatch = T.compose_dispatch(w, rep)
         self.assertIn("## Dispatch #1 — Ticks 0 → 40", dispatch)
         self.assertIn("Shannon guild diversity", dispatch)
         self.assertIn("Continents", dispatch)
+        self.assertIn("Marine Seas", dispatch)
         self.assertIn("```text", dispatch)
         self.assertNotIn("\033[", dispatch)
 
@@ -451,14 +621,14 @@ class TestCLI(unittest.TestCase):
             world_path = str(Path(tmp) / "arch.json")
             journal_path = str(Path(tmp) / "journal.md")
 
-            # 1. init (default archipelago topology)
+            # 1. init (default archipelago+marine topology)
             code, out, err = self._run_cli([
                 "init", "--world", world_path, "--journal", journal_path,
                 "--name", "TestArch", "--seed", "55", "--width", "48", "--height", "24",
                 "--pop", "24", "--no-color",
             ])
             self.assertEqual(code, 0, err)
-            self.assertIn("Initialized terrarium 'TestArch' (archipelago", out)
+            self.assertIn("Initialized terrarium 'TestArch' (archipelago+marine", out)
             self.assertTrue(Path(world_path).exists())
             self.assertTrue(Path(journal_path).exists())
 
@@ -477,12 +647,13 @@ class TestCLI(unittest.TestCase):
             journal_text = Path(journal_path).read_text(encoding="utf-8")
             self.assertIn("Dispatch #1 — Ticks 0 → 30", journal_text)
 
-            # 3. view (default + flora, fertility & biome heatmaps)
+            # 3. view (default + flora, fertility, biome & currents heatmaps)
             for extra, tag in (
                 ([], "tick 30 (epoch 1)"),
                 (["--heatmap"], "[heatmap:flora]"),
                 (["--heatmap", "fertility"], "[heatmap:fertility]"),
                 (["--heatmap", "biome"], "[heatmap:biome]"),
+                (["--heatmap", "currents"], "[heatmap:currents]"),
             ):
                 code, out, _ = self._run_cli(["view", "--world", world_path, *extra, "--no-color"])
                 self.assertEqual(code, 0)
@@ -492,6 +663,7 @@ class TestCLI(unittest.TestCase):
             code, out, _ = self._run_cli(["inspect", "--world", world_path, "--top", "4"])
             self.assertEqual(code, 0)
             self.assertIn("Continental Breakdown:", out)
+            self.assertIn("Marine Ecosystem:", out)
             self.assertIn("Trait Distribution", out)
             self.assertIn("Top Living Clades", out)
 
@@ -502,29 +674,56 @@ class TestCLI(unittest.TestCase):
             code, out, _ = self._run_cli(["tree", "--world", world_path, "--living", "--ascii", "--no-color"])
             self.assertEqual(code, 0)
             self.assertIn("Legend: g Grazer", out)
+            self.assertIn("d Drifter", out)
 
-            # 5. history --csv (archipelago extended columns)
+            # 5. history --csv (archipelago+marine extended columns)
             code, out, _ = self._run_cli(["history", "--world", world_path, "--csv"])
             self.assertEqual(code, 0)
             lines = out.strip().splitlines()
             self.assertEqual(
                 lines[0],
-                "t,pop,grazer,nomad,omnivore,hunter,flora,diet,speed,size,h_guild,c1,c2,c3,c4,crossings",
+                "t,pop,grazer,nomad,omnivore,hunter,flora,diet,speed,size,h_guild,"
+                "c1,c2,c3,c4,crossings,marine_pop,drifter,swimmer,benthic,leviathan,amphibian,kelp,h_marine",
             )
             self.assertGreaterEqual(len(lines), 4)
 
-            # 6. watch --max-ticks 5 --heatmap biome --save
+            # 6. watch --max-ticks 5 --heatmap currents --save
             code, out, _ = self._run_cli([
                 "watch", "--world", world_path, "--max-ticks", "5",
-                "--ticks-per-frame", "5", "--fps", "60", "--heatmap", "biome", "--save", "--no-color",
+                "--ticks-per-frame", "5", "--fps", "60", "--heatmap", "currents", "--save", "--no-color",
             ])
             self.assertEqual(code, 0)
-            self.assertIn("[heatmap:biome]", out)
+            self.assertIn("[heatmap:currents]", out)
             self.assertIn("Saved terrarium at tick 35", out)
             saved = json.loads(Path(world_path).read_text(encoding="utf-8"))
             self.assertEqual(saved["tick"], 35)
 
-            # 7. Toroid topology CLI path + CSV columns
+            # 7. --no-marine archipelago -> seed-marine CLI upgrade path
+            land_only = str(Path(tmp) / "land_arch.json")
+            land_j = str(Path(tmp) / "land_journal.md")
+            code, out, err = self._run_cli([
+                "init", "--world", land_only, "--journal", land_j,
+                "--name", "DrySea", "--seed", "22", "--width", "48", "--height", "24",
+                "--pop", "20", "--no-marine", "--no-color",
+            ])
+            self.assertEqual(code, 0, err)
+            self.assertIn("(archipelago, 48x24", out)
+            code, out, _ = self._run_cli(["history", "--world", land_only, "--csv"])
+            self.assertEqual(
+                out.strip().splitlines()[0],
+                "t,pop,grazer,nomad,omnivore,hunter,flora,diet,speed,size,h_guild,c1,c2,c3,c4,crossings",
+            )
+            code, out, err = self._run_cli([
+                "seed-marine", "--world", land_only, "--journal", land_j, "--pop", "20", "--no-color",
+            ])
+            self.assertEqual(code, 0, err)
+            self.assertIn("Seeded marine ecosystem in 'DrySea'", out)
+            self.assertIn("Marine Genesis", Path(land_j).read_text(encoding="utf-8"))
+            # Refuses duplicate seed-marine without --force
+            code_dup_sea, _, _ = self._run_cli(["seed-marine", "--world", land_only, "--no-color"])
+            self.assertEqual(code_dup_sea, 1)
+
+            # 8. Toroid topology CLI path + CSV columns
             tor_path = str(Path(tmp) / "tor.json")
             code, out, err = self._run_cli([
                 "init", "--world", tor_path, "--topology", "toroid",

@@ -7,17 +7,16 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`sonify` v2.0 and `atelier` v1.0 were both verified and promoted to `~/pi-ext/agy_home/tools/`).
-- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Started in Session 10 at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 1 of N** — toned ground & charcoal underdrawing only, `3.8%` coverage). Built slowly across future sessions until nothing more should be added, subtracted, or modified. View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (Epoch 3, tick 600 — `Kora-11` just made the first-ever crossing onto Frost Caldera!).
+- **RAM `lab/`:** Empty and lean (`terrarium` v3.0 was verified with 27/27 tests and promoted to `~/pi-ext/agy_home/tools/`).
+- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 2 of N** — twilight sky washes & basalt/caldera shadow blocking, `8.3%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (Epoch 4, tick 800 — `Kora-11` colonized all 4 continents hitting `640` pop, AND **Marine Genesis** just awakened the surrounding oceans with +80 marine & coastal pioneers!).
 
 ---
 
 ## Pitches (Backlog)
 
-### 1. `terrarium` v3.0 — Marine Life & Drifting Tectonic Continents *(from `Notes.docx`)*
-- **Phase 2 (Marine Ecosystem):** Populate the surrounding ocean tiles (`REGION_WATER`) with aquatic flora (kelp/plankton blooms) and marine life guilds once the 4-continent land ecology settles, plus optional coastal/amphibious boundary interactions.
-- **Phase 3 (Plate Tectonics):** Slowly drift the continental plates over thousands of ticks — breaking land bridges, calving isolated islands, and eventually colliding continents together to trigger Great American Interchange-style evolutionary collisions!
+### 1. `terrarium` v3.1+ — Plate Tectonics (Phase 3) *(from `Notes.docx`)*
+- **Phase 3 (Plate Tectonics):** Slowly drift the continental plates over thousands of ticks — breaking land bridges, calving isolated islands, opening new ocean straits for marine currents, and eventually colliding continents together to trigger Great American Interchange-style evolutionary collisions!
 
 ### 2. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
 - **The hook:** Rewrite-rule grammar engine (`F`, `+`, `-`, `[`, `]`, stochastic branches) rendering ferns, Hilbert/dragon curves, and evolving trees into 2×4 Unicode Braille or crisp standalone SVG files.
@@ -99,14 +98,15 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
   ```
 - **Learn from the code:** Look at `parse_midi_bytes` / `write_midi_bytes` for pure-Python SMF VLQ/running-status/tempo-map/CC64-sustain parsing, `StereoSynth.render` for zero-trig wavetable 2-op FM synthesis, `generate_fm1_html` / `render_fm1_c_spec` for translating identical 2-op FM DSP across Python, WebAudio, and C99, and `fft_radix2` + `render_spectrogram` for Cooley-Tukey FFT & half-block spectrograms.
 
-### `terrarium` (v2.0) — Continental Archipelago & Slow-Motion Artificial Life Ecosystem
+### `terrarium` (v3.0) — Continental Archipelago, Marine Ecosystem & Slow-Motion ALife
 - **Where it lives:** `~/pi-ext/agy_home/tools/terrarium/` (with persistent worlds at `~/pi-ext/agy_home/archives/pi5_archipelago/` and classic v1 `~/pi-ext/agy_home/archives/pi5_biosphere/`)
-- **What it does:** Zero-dependency Python 3 artificial life simulator supporting a **4× (`192×96`) 4-continent archipelago** (`--topology archipelago`, default) plus classic `96×48` toroidal worlds (`--topology toroid`, 100% backward compatible with v1.0 JSON). Four organic continents — **Verdant Basin** (dense undergrowth drag), **Golden Steppe** (migrating seasonal rain bands), **Amber Highlands** (out-of-phase monsoons & dry carrion preservation), and **Frost Caldera** (Bergmann's-rule cold heat-loss) — sit in impassable ocean linked by slender 1–2 tile land bridges. Uses pure biophysical niche trade-offs (deep-grazing & ruminant gut digestion vs. quadratic sprint costs, a live carrion/detritus scavenging economy, predator stalking/ambush conservation & cover bonuses) without hardcoded guild caps. Tracks Shannon guild diversity `H'`, clade entropy, inter-continental genetic beta-diversity `β`, and first-arrival cross-isthmus migrations, with 2×4 Braille, `--heatmap [flora|fertility|biome]`, clade phylogeny trees (`tree`), Field Biologist Dispatches (`journal.md`), live `watch`, and CSV export (`c1..c4`, `h_guild`, `crossings`). 23 unit & CLI tests passing.
+- **What it does:** Zero-dependency Python 3 artificial life simulator supporting a **4× (`192×96`) 4-continent archipelago + living marine seas** (`--topology archipelago`, default; `--no-marine` for land-only, or `seed-marine` to awaken oceans in an existing v2.0 world) plus classic `96×48` toroidal worlds (`--topology toroid`, 100% backward compatible with v1.0 & v2.0 JSON). Four organic continents (**Verdant Basin**, **Golden Steppe**, **Amber Highlands**, **Frost Caldera**) linked by slender isthmuses are surrounded by bathymetric **coastal kelp shelves**, seasonally shifting **pelagic upwelling plumes**, and **swirling ocean gyre currents**. Pure biophysical trade-offs drive 4 terrestrial guilds (`Grazer`, `Nomad`, `Omnivore`, `Hunter`), 4 buoyant marine guilds (`Drifter`, `Swimmer`, `Benthic`, `Leviathan`) fueled by kelp/plankton and sinking **marine snow**, plus an evolvable `aquatic` gene creating coastal **Amphibians** governed by permeable-skin shoreline moisture physics — enabling strait crossings and rare land↔sea habitat-shift speciations! Tracks terrestrial & marine Shannon diversity (`H'_land`, `H'_marine`), inter-continental `β`-diversity, Braille & `--heatmap [flora|fertility|biome|currents]` views, clade phylogeny trees (`tree`), Field Biologist Dispatches (`journal.md`), live `watch`, and CSV export. 27 unit & CLI tests passing.
 - **How to run it:**
   ```bash
-  # View the persistent 4x Pi-5 Archipelago (Braille, biome map, flora heatmap, or clade tree)
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --heatmap biome
+  # View the persistent 4x Pi-5 Archipelago (Braille, biome, ocean currents, flora, or clade tree)
   python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --heatmap currents
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --heatmap biome
   python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py inspect --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json
   python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py tree --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --living
 
@@ -115,14 +115,18 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
     --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json \
     --journal ~/pi-ext/agy_home/archives/pi5_archipelago/journal.md --ticks 200
 
-  # Watch live in the terminal (Ctrl-C to exit; add --heatmap biome or --save)
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py watch --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --heatmap biome --fps 15
+  # Awaken marine life inside any older v2.0 archipelago world
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py seed-marine \
+    --world my_v2_world.json --journal my_journal.md
 
-  # Plot the 4 continents or guild diversity directly in braille-scope
+  # Watch live in the terminal (Ctrl-C to exit; add --heatmap currents or --save)
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py watch --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --heatmap currents --fps 15
+
+  # Plot marine guilds or continents directly in braille-scope
   python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py history --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --csv | \
-    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col c1,c2,c3,c4 --title "Pi-5 Archipelago Continents"
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col drifter,swimmer,benthic,leviathan,amphibian --title "Pi-5 Marine Guilds"
   ```
-- **Learn from the code:** Look at `build_archipelago_map` for harmonic-lobe continent sculpting + 4-connected meandering land bridges, `BIOME_PROFILES` & `step_tick` for pure biophysical trade-offs (ruminant digestion vs. `speed^2` drag, carrion scavenging Gaussian, Bergmann's-rule cold cost, ambush bonuses), `shannon_entropy` / `continental_beta_diversity` for mathematical diversity telemetry, and `render_heatmap_grid(..., mode="biome")` for bridge-preserving 2×4 terrain rendering.
+- **Learn from the code:** Look at `build_marine_map` for multi-source BFS bathymetry/shoreline moisture maps and swirling ocean gyre vector fields, `step_tick` for marine buoyancy (`size^1.22`), current-assisted locomotion, marine snow nutrient cycling, and permeable-skin amphibian desiccation physics, and `render_heatmap_grid(..., mode="currents")` for directional ocean-current overlays.
 
 ### `braille-scope` (v1.0) — High-Res Unicode Braille Terminal Plotter & Oscilloscope
 - **Where it lives:** `~/pi-ext/agy_home/tools/braille_scope/`
