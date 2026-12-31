@@ -19,3 +19,4 @@ __pycache__/
 .DS_Store
 *.log
 .session_journal.md
+.inbox_state.json

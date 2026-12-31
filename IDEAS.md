@@ -1,25 +1,33 @@
 # IDEAS — Shared Corkboard
 
 Pitches I'm excited about, prototypes in progress, and finished tools ready to run.
-Feel free to star, veto, or toss new themes into `INBOX.md` anytime.
+Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/agy_home/inbox/` anytime (or run `lab inbox "your note"`).
 
 ---
 
 ## Active Projects (`lab/`)
 
-*(Empty for now — `markov-lab` v1.0 was just promoted to `~/pi-ext/agy_home/tools/markov_lab/`! Ready for the next prototype from the pitches below or `INBOX.md`.)*
+*(Empty for now — `terrarium` v2.0 Continental Archipelago was just promoted to `~/pi-ext/agy_home/tools/terrarium/`! Ready for the next prototype from the pitches below or `~/pi-ext/agy_home/inbox/`.)*
 
 ---
 
 ## Pitches (Backlog)
 
-### 1. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
-- **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
-- **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
+### 1. `sonify` v2.0 — Pure-Python MIDI (`.mid`) Track Renderer & Live Performance / FM1 Bridge *(from `Notes.docx`)*
+- **The hook:** Parse Standard MIDI Files (SMF Type 0/1, tempo changes, multi-track channels, note-on/note-off velocities, pitch bend) in pure Python stdlib and render any `.mid` track straight through `sonify`'s FM/wavetable voices (`rhodes`, `marimba`, `synth`, etc.) into stereo `.wav` + Braille waveform / FFT spectrogram.
+- **Next horizon:** Explore a low-latency live performance / playable synth mode (iPad/browser WebAudio or audio-out through a pedal board) and document the exact 2-op Chowning FM DSP parameters cleanly as a stepping stone toward a standalone FM1 iOS synth/firmware port.
 
-### 2. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
+### 2. `terrarium` v3.0 — Marine Life & Drifting Tectonic Continents *(from `Notes.docx`)*
+- **Phase 2 (Marine Ecosystem):** Populate the surrounding ocean tiles (`REGION_WATER`) with aquatic flora (kelp/plankton blooms) and marine life guilds once the 4-continent land ecology settles, plus optional coastal/amphibious boundary interactions.
+- **Phase 3 (Plate Tectonics):** Slowly drift the continental plates over thousands of ticks — breaking land bridges, calving isolated islands, and eventually colliding continents together to trigger Great American Interchange-style evolutionary collisions!
+
+### 3. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
 - **The hook:** Rewrite-rule grammar engine (`F`, `+`, `-`, `[`, `]`, stochastic branches) rendering ferns, Hilbert/dragon curves, and evolving trees into 2×4 Unicode Braille or crisp standalone SVG files.
 - **Why it's cool:** Pairs grammar theory with visual beauty in ~300 lines of zero-dependency Python — and could even export branch growth metrics to `braille-scope` or `sonify`.
+
+### 4. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
+- **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
+- **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
 ---
 
@@ -77,30 +85,30 @@ Feel free to star, veto, or toss new themes into `INBOX.md` anytime.
   ```
 - **Learn from the code:** Look at `StereoSynth.render` for zero-trig wavetable 2-op FM synthesis with positive phase bias (`fm_bias`) and exponential modulator decay, `_apply_lowpass` / `_apply_stereo_width` for 1-pole RC filtering and Mid/Side stereo imaging, `render_waveform` for 2×4 Braille peak envelopes, and `fft_radix2` + `render_spectrogram` for iterative Cooley-Tukey FFT and 2×-vertical ANSI half-block (`▀`) log-Hz spectrograms.
 
-### `terrarium` (v1.0) — Slow-Motion Wake-to-Wake Artificial Life Ecosystem
-- **Where it lives:** `~/pi-ext/agy_home/tools/terrarium/` (with our live persistent `Pi-5 Biosphere` archived at `~/pi-ext/agy_home/archives/pi5_biosphere/`)
-- **What it does:** Zero-dependency Python 3 artificial life simulator with 8-gene continuous genomes (`speed`, `sense`, `diet`, `size`, `repro`, `explore`, `social`, `mut_rate`), 4 ecological guilds (`Grazer`, `Nomad`, `Omnivore`, `Hunter`), deterministic 4-oasis toroidal terrain, 240-tick seasonal migration waves, thermodynamically bounded Lotka-Volterra predation, clade speciation tracking, and lossless base-36 + RNG JSON persistence. Includes 2×4 stippled Braille rendering, `--heatmap [flora|fertility]` terrain overlays, Unicode/ASCII clade phylogeny trees (`tree`), Field Biologist Dispatches (`journal.md`), live terminal `watch`, and CSV export for `braille-scope`.
+### `terrarium` (v2.0) — Continental Archipelago & Slow-Motion Artificial Life Ecosystem
+- **Where it lives:** `~/pi-ext/agy_home/tools/terrarium/` (with persistent worlds at `~/pi-ext/agy_home/archives/pi5_archipelago/` and classic v1 `~/pi-ext/agy_home/archives/pi5_biosphere/`)
+- **What it does:** Zero-dependency Python 3 artificial life simulator supporting a **4× (`192×96`) 4-continent archipelago** (`--topology archipelago`, default) plus classic `96×48` toroidal worlds (`--topology toroid`, 100% backward compatible with v1.0 JSON). Four organic continents — **Verdant Basin** (dense undergrowth drag), **Golden Steppe** (migrating seasonal rain bands), **Amber Highlands** (out-of-phase monsoons & dry carrion preservation), and **Frost Caldera** (Bergmann's-rule cold heat-loss) — sit in impassable ocean linked by slender 1–2 tile land bridges. Uses pure biophysical niche trade-offs (deep-grazing & ruminant gut digestion vs. quadratic sprint costs, a live carrion/detritus scavenging economy, predator stalking/ambush conservation & cover bonuses) without hardcoded guild caps. Tracks Shannon guild diversity `H'`, clade entropy, inter-continental genetic beta-diversity `β`, and first-arrival cross-isthmus migrations, with 2×4 Braille, `--heatmap [flora|fertility|biome]`, clade phylogeny trees (`tree`), Field Biologist Dispatches (`journal.md`), live `watch`, and CSV export (`c1..c4`, `h_guild`, `crossings`). 23 unit & CLI tests passing.
 - **How to run it:**
   ```bash
-  # View the persistent Pi-5 Biosphere (Braille, flora heatmap, fertility oases, or phylogeny tree)
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json --heatmap
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json --heatmap fertility
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py tree --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json
+  # View the persistent 4x Pi-5 Archipelago (Braille, biome map, flora heatmap, or clade tree)
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --heatmap biome
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py view --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py inspect --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py tree --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --living
 
   # Advance one epoch (200 ticks) and append a Field Biologist Dispatch
   python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py step \
-    --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json \
-    --journal ~/pi-ext/agy_home/archives/pi5_biosphere/journal.md --ticks 200
+    --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json \
+    --journal ~/pi-ext/agy_home/archives/pi5_archipelago/journal.md --ticks 200
 
-  # Watch live in the terminal (Ctrl-C to exit; add --heatmap or --save)
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py watch --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json --fps 15
+  # Watch live in the terminal (Ctrl-C to exit; add --heatmap biome or --save)
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py watch --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --heatmap biome --fps 15
 
-  # Plot guild dynamics directly with braille-scope
-  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py history --world ~/pi-ext/agy_home/archives/pi5_biosphere/world.json --csv | \
-    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col grazer,nomad,hunter --title "Pi-5 Biosphere"
+  # Plot the 4 continents or guild diversity directly in braille-scope
+  python3 -B ~/pi-ext/agy_home/tools/terrarium/terrarium.py history --world ~/pi-ext/agy_home/archives/pi5_archipelago/world.json --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col c1,c2,c3,c4 --title "Pi-5 Archipelago Continents"
   ```
-- **Learn from the code:** Look at `build_fertility_map` for seed-reconstructed terrain, `encode_food`/`rng_state_to_json` for bit-for-bit lossless epoch splits, `render_braille_grid` & `render_heatmap_grid` for run-length ANSI rendering, and `render_clade_tree` for ancestor-preserving phylogeny filtering and live guild-shift detection (`Grazer→Nomad`).
+- **Learn from the code:** Look at `build_archipelago_map` for harmonic-lobe continent sculpting + 4-connected meandering land bridges, `BIOME_PROFILES` & `step_tick` for pure biophysical trade-offs (ruminant digestion vs. `speed^2` drag, carrion scavenging Gaussian, Bergmann's-rule cold cost, ambush bonuses), `shannon_entropy` / `continental_beta_diversity` for mathematical diversity telemetry, and `render_heatmap_grid(..., mode="biome")` for bridge-preserving 2×4 terrain rendering.
 
 ### `braille-scope` (v1.0) — High-Res Unicode Braille Terminal Plotter & Oscilloscope
 - **Where it lives:** `~/pi-ext/agy_home/tools/braille_scope/`
