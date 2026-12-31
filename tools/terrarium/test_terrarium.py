@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit and CLI tests for terrarium.py (v3.0 Continental Archipelago + Marine Ecosystem)."""
+"""Unit and CLI tests for terrarium.py (v4.0 Archipelago + Marine Seas + Plate Tectonics)."""
 
 from __future__ import annotations
 
@@ -537,7 +537,7 @@ class TestRenderingAndDispatch(unittest.TestCase):
             | {"~", "="}
         )
 
-        for mode in ("flora", "fertility", "biome", "currents"):
+        for mode in ("flora", "fertility", "biome", "currents", "tectonics"):
             uni_lines = T.render_heatmap_grid(w, mode=mode, use_color=False, ascii_mode=False)
             self.assertEqual(len(uni_lines), 24 // 4)
             self.assertTrue(all(len(ln) == 48 // 2 for ln in uni_lines))
@@ -621,14 +621,14 @@ class TestCLI(unittest.TestCase):
             world_path = str(Path(tmp) / "arch.json")
             journal_path = str(Path(tmp) / "journal.md")
 
-            # 1. init (default archipelago+marine topology)
+            # 1. init (default archipelago+marine+tectonics topology)
             code, out, err = self._run_cli([
                 "init", "--world", world_path, "--journal", journal_path,
                 "--name", "TestArch", "--seed", "55", "--width", "48", "--height", "24",
                 "--pop", "24", "--no-color",
             ])
             self.assertEqual(code, 0, err)
-            self.assertIn("Initialized terrarium 'TestArch' (archipelago+marine", out)
+            self.assertIn("Initialized terrarium 'TestArch' (archipelago+marine+tectonics", out)
             self.assertTrue(Path(world_path).exists())
             self.assertTrue(Path(journal_path).exists())
 
@@ -647,13 +647,14 @@ class TestCLI(unittest.TestCase):
             journal_text = Path(journal_path).read_text(encoding="utf-8")
             self.assertIn("Dispatch #1 — Ticks 0 → 30", journal_text)
 
-            # 3. view (default + flora, fertility, biome & currents heatmaps)
+            # 3. view (default + flora, fertility, biome, currents & tectonics heatmaps)
             for extra, tag in (
                 ([], "tick 30 (epoch 1)"),
                 (["--heatmap"], "[heatmap:flora]"),
                 (["--heatmap", "fertility"], "[heatmap:fertility]"),
                 (["--heatmap", "biome"], "[heatmap:biome]"),
                 (["--heatmap", "currents"], "[heatmap:currents]"),
+                (["--heatmap", "tectonics"], "[heatmap:tectonics]"),
             ):
                 code, out, _ = self._run_cli(["view", "--world", world_path, *extra, "--no-color"])
                 self.assertEqual(code, 0)
@@ -664,6 +665,7 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("Continental Breakdown:", out)
             self.assertIn("Marine Ecosystem:", out)
+            self.assertIn("Plate Tectonics:", out)
             self.assertIn("Trait Distribution", out)
             self.assertIn("Top Living Clades", out)
 
@@ -676,14 +678,15 @@ class TestCLI(unittest.TestCase):
             self.assertIn("Legend: g Grazer", out)
             self.assertIn("d Drifter", out)
 
-            # 5. history --csv (archipelago+marine extended columns)
+            # 5. history --csv (archipelago+marine+tectonics extended columns)
             code, out, _ = self._run_cli(["history", "--world", world_path, "--csv"])
             self.assertEqual(code, 0)
             lines = out.strip().splitlines()
             self.assertEqual(
                 lines[0],
                 "t,pop,grazer,nomad,omnivore,hunter,flora,diet,speed,size,h_guild,"
-                "c1,c2,c3,c4,crossings,marine_pop,drifter,swimmer,benthic,leviathan,amphibian,kelp,h_marine",
+                "c1,c2,c3,c4,crossings,marine_pop,drifter,swimmer,benthic,leviathan,amphibian,kelp,h_marine,"
+                "drift,bridges,islands,collisions",
             )
             self.assertGreaterEqual(len(lines), 4)
 
@@ -698,13 +701,13 @@ class TestCLI(unittest.TestCase):
             saved = json.loads(Path(world_path).read_text(encoding="utf-8"))
             self.assertEqual(saved["tick"], 35)
 
-            # 7. --no-marine archipelago -> seed-marine CLI upgrade path
+            # 7. --no-marine --no-tectonics archipelago -> seed-marine & enable-tectonics CLI upgrade path
             land_only = str(Path(tmp) / "land_arch.json")
             land_j = str(Path(tmp) / "land_journal.md")
             code, out, err = self._run_cli([
                 "init", "--world", land_only, "--journal", land_j,
                 "--name", "DrySea", "--seed", "22", "--width", "48", "--height", "24",
-                "--pop", "20", "--no-marine", "--no-color",
+                "--pop", "20", "--no-marine", "--no-tectonics", "--no-color",
             ])
             self.assertEqual(code, 0, err)
             self.assertIn("(archipelago, 48x24", out)
@@ -722,6 +725,18 @@ class TestCLI(unittest.TestCase):
             # Refuses duplicate seed-marine without --force
             code_dup_sea, _, _ = self._run_cli(["seed-marine", "--world", land_only, "--no-color"])
             self.assertEqual(code_dup_sea, 1)
+
+            # Upgrade with enable-tectonics
+            code, out, err = self._run_cli([
+                "enable-tectonics", "--world", land_only, "--journal", land_j,
+                "--drift-rate", "1.5", "--no-color",
+            ])
+            self.assertEqual(code, 0, err)
+            self.assertIn("Enabled plate tectonics in 'DrySea'", out)
+            self.assertIn("[heatmap:tectonics]", out)
+            self.assertIn("Tectonic Awakening", Path(land_j).read_text(encoding="utf-8"))
+            code_dup_tec, _, _ = self._run_cli(["enable-tectonics", "--world", land_only, "--no-color"])
+            self.assertEqual(code_dup_tec, 1)
 
             # 8. Toroid topology CLI path + CSV columns
             tor_path = str(Path(tmp) / "tor.json")
@@ -756,6 +771,160 @@ class TestCLI(unittest.TestCase):
             code, _, err = self._run_cli(["step", "--world", missing, "--ticks", "-5"])
             self.assertEqual(code, 1)
             self.assertIn("non-negative", err)
+
+
+class TestPlateTectonics(unittest.TestCase):
+    def test_zero_displacement_reproduces_v3_archipelago_bit_for_bit(self) -> None:
+        reg0, fert0, caps0 = T.build_archipelago_map(64, 32, seed=42)
+        w = T.TerrariumWorld.create(
+            name="Exact", seed=42, width=64, height=32, init_pop=16,
+            topology="archipelago", marine=True, tectonics=True,
+        )
+        self.assertEqual(w.region, reg0)
+        self.assertEqual(w.fertility, fert0)
+        self.assertEqual(w.food_caps, caps0)
+        # Forcing a zero-offset rebuild still preserves bit-for-bit identity!
+        w._rebuild_tectonic_map(translate_world=False)
+        self.assertEqual(w.region, reg0)
+        self.assertEqual(w.fertility, fert0)
+        self.assertEqual(w.food_caps, caps0)
+
+    def test_plate_drift_rifting_calving_and_habitat_invariants(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="DriftTest", seed=2026, width=64, height=32, init_pop=32,
+            topology="archipelago", marine=True, marine_pop=28,
+            tectonics=True, drift_rate=5.0, tectonic_interval=20,
+        )
+        initial_region = bytes(w.region)
+        rep = w.run_epoch(200)
+        ts = w.tectonics_state
+        self.assertIsNotNone(ts)
+        assert ts is not None
+
+        # Plates moved, map reshaped, at least one bridge rifted, and at least one island calved!
+        self.assertGreater(ts.total_drift_distance(), 4.0)
+        self.assertGreater(rep.tectonic_shifts, 0)
+        self.assertNotEqual(bytes(w.region), initial_region)
+        self.assertGreaterEqual(ts.total_rifts, 1)
+        self.assertGreaterEqual(ts.total_calvings, 1)
+        self.assertGreaterEqual(len(ts.calved_islands), 1)
+
+        # Every creature must satisfy its exact domain habitat invariant after all tectonic shifts!
+        for c in w.creatures:
+            self.assertTrue(0 <= c.x < w.width and 0 <= c.y < w.height)
+            self.assertTrue(
+                w._is_walkable(c.x, c.y, c.aquatic),
+                f"Creature #{c.id} ({c.domain}) stranded at ({c.x},{c.y})!",
+            )
+
+        # Dispatch includes Plate Tectonics section and narrative
+        dispatch = T.compose_dispatch(w, rep)
+        self.assertIn("Plate Tectonics:", dispatch)
+
+    def test_continental_collision_uplifts_orogen_and_updates_bridge_count(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="Collide", seed=77, width=64, height=32, init_pop=24,
+            topology="archipelago", marine=True, marine_pop=20,
+            tectonics=True, drift_rate=1.0,
+        )
+        ts = w.tectonics_state
+        assert ts is not None
+        old_offsets = {cid: (ts.plates[cid].ix, ts.plates[cid].iy) for cid in T.CONTINENT_IDS}
+        # Drive Verdant (1) east and Steppe (2) west so they collide across North Strait
+        ts.plates[T.REGION_VERDANT].ox = 6.0
+        ts.plates[T.REGION_VERDANT].ix = 6
+        ts.plates[T.REGION_STEPPE].ox = -6.0
+        ts.plates[T.REGION_STEPPE].ix = -6
+
+        rep = T.EpochReport(
+            start_tick=0, end_tick=0, start_pop=len(w.creatures), end_pop=len(w.creatures),
+            min_pop=len(w.creatures), max_pop=len(w.creatures),
+            start_traits=w.mean_traits(), end_traits=w.mean_traits(),
+            start_guilds=w.guild_counts(), end_guilds=w.guild_counts(),
+        )
+        w._rebuild_tectonic_map(translate_world=True, old_plate_offsets=old_offsets, report=rep)
+
+        orogen_count = sum(1 for r in w.region if r == T.REGION_OROGEN)
+        self.assertGreater(orogen_count, 0)
+        self.assertIn([T.REGION_VERDANT, T.REGION_STEPPE], ts.active_collisions)
+        self.assertGreaterEqual(ts.total_collisions, 1)
+        self.assertGreaterEqual(len(rep.tectonic_collisions), 1)
+        self.assertTrue(any(e["type"] == "tectonic_collision" for e in w.events))
+        # Welded pair is no longer counted among open-water isthmuses
+        self.assertLessEqual(ts.intact_bridge_count(), 3)
+
+        # Simulation runs cleanly across the uplifted suture ridge
+        w.run_epoch(20)
+        for c in w.creatures:
+            self.assertTrue(w._is_walkable(c.x, c.y, c.aquatic))
+
+        # Braille and tectonics/biome heatmaps render suture ridges cleanly
+        for mode in (None, "biome", "currents", "tectonics"):
+            view = T.render_view(w, use_color=False, heatmap=mode)
+            self.assertIn("Tectonics", view)
+
+    def test_tectonics_lossless_json_roundtrip_across_shifts_rifts_and_calvings(self) -> None:
+        w_full = T.TerrariumWorld.create(
+            name="TectSplit", seed=314, width=64, height=32, init_pop=28,
+            topology="archipelago", marine=True, marine_pop=24,
+            tectonics=True, drift_rate=5.0, tectonic_interval=20,
+        )
+        for _ in range(120):
+            w_full.step_tick()
+
+        w_split = T.TerrariumWorld.create(
+            name="TectSplit", seed=314, width=64, height=32, init_pop=28,
+            topology="archipelago", marine=True, marine_pop=24,
+            tectonics=True, drift_rate=5.0, tectonic_interval=20,
+        )
+        for _ in range(60):
+            w_split.step_tick()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "tect.json"
+            w_split.save(p)
+            w_loaded = T.TerrariumWorld.load(p)
+
+        # Verify terrain reconstructed bit-for-bit immediately on load
+        self.assertEqual(w_split.region, w_loaded.region)
+        self.assertEqual(w_split.fertility, w_loaded.fertility)
+        self.assertEqual(w_split.food_caps, w_loaded.food_caps)
+
+        for _ in range(60):
+            w_loaded.step_tick()
+
+        self.assertEqual(w_full.region, w_loaded.region)
+        self.assertEqual(w_full.food, w_loaded.food)
+        self.assertEqual(w_full.carrion, w_loaded.carrion)
+        self.assertEqual(w_full.to_dict(), w_loaded.to_dict())
+
+    def test_v3_backward_compat_and_enable_tectonics(self) -> None:
+        w_v3 = T.TerrariumWorld.create(
+            name="ArchV3", seed=88, width=48, height=24, init_pop=20,
+            topology="archipelago", marine=True, marine_pop=18, tectonics=False,
+        )
+        raw = w_v3.to_dict()
+        raw["schema_version"] = 3
+        raw.pop("tectonics", None)
+        raw.pop("tectonics_state", None)
+
+        loaded = T.TerrariumWorld.from_dict(raw)
+        self.assertFalse(loaded.tectonics)
+        self.assertIsNone(loaded.tectonics_state)
+        loaded.run_epoch(20)
+        before_region = bytes(loaded.region)
+
+        # Activating tectonics preserves exact terrain at activation tick
+        loaded.enable_tectonics(drift_rate=4.0, tectonic_interval=20)
+        self.assertTrue(loaded.tectonics)
+        self.assertEqual(bytes(loaded.region), before_region)
+
+        # Stepping forward then shifts continents smoothly
+        loaded.run_epoch(80)
+        assert loaded.tectonics_state is not None
+        self.assertGreater(loaded.tectonics_state.total_drift_distance(), 1.0)
+        for c in loaded.creatures:
+            self.assertTrue(loaded._is_walkable(c.x, c.y, c.aquatic))
 
 
 if __name__ == "__main__":

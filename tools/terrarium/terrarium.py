@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""terrarium — Slow-motion wake-to-wake artificial life ecosystem (v3.0).
+"""terrarium — Slow-motion wake-to-wake artificial life ecosystem (v4.0).
 
 A zero-dependency Python 3 artificial life simulator designed to persist across
 scheduled sessions in a compact JSON state file (`world.json`) and record
 field-biologist dispatches (`journal.md`), while also supporting live terminal
-watching in 2x4 Unicode Braille and shaded terrain/biome/current heatmaps.
+watching in 2x4 Unicode Braille and shaded terrain/biome/current/tectonics heatmaps.
 
-Key mechanisms (v3.0 Continental Archipelago + Marine Ecosystem):
+Key mechanisms (v4.0 Continental Archipelago + Marine Seas + Plate Tectonics):
 - Two deterministic topologies:
   * `archipelago` (default, 192x96 — 4x area): Four distinct continents
     (Verdant Basin, Golden Steppe, Amber Highlands, Frost Caldera) linked by
@@ -15,7 +15,7 @@ Key mechanisms (v3.0 Continental Archipelago + Marine Ecosystem):
     monsoon phase-shifted seasons, cold Bergmann's-rule heat loss, carrion
     preservation) without hardcoded guild caps.
   * `toroid` (classic 96x48): Seamless wrap-around oasis meadow (100% backward
-    compatible with v1.0 & v2.0 world files).
+    compatible with v1.0, v2.0 & v3.0 world files).
 - Marine Ecosystem (v3.0, enabled by default on archipelago worlds):
   * Coastal shelf kelp forests vs. open pelagic upwelling plumes
   * Deterministic swirling ocean gyre currents assisting/resisting locomotion
@@ -23,6 +23,14 @@ Key mechanisms (v3.0 Continental Archipelago + Marine Ecosystem):
     shoaling Swimmers, Benthic reef scavengers, apex Leviathans) + marine snow
   * Evolvable `aquatic` trait enabling coastal Amphibians and rare land<->sea
     evolutionary transitions along shorelines
+- Plate Tectonics (v4.0, Phase 3, enabled by default on archipelago worlds):
+  * Slow continental drift driven by a Wilson-cycle mantle convection field
+  * Stretching & rifting of slender isthmuses into open ocean straits (and
+    re-uplift of new shoal bridges when plates approach)
+  * Peninsula calving of isolated micro-islands carrying founder clades
+  * Continental collisions uplifting alpine Suture Ridges (`REGION_OROGEN`)
+    and triggering Great Interchange evolutionary waves between joined biotas
+  * Automatic creature, flora, carrion & ocean-current continuity across shifts
 - Principled biophysical niche trade-offs:
   * Deep-foraging & ruminant gut efficiency vs. cursorial sprint energy cost
   * Live carrion/detritus & marine-snow nutrient pool enabling scavengers
@@ -51,8 +59,8 @@ from typing import Any, Sequence
 # Constants & Encoding
 # ---------------------------------------------------------------------------
 
-VERSION = "3.0.0"
-SCHEMA_VERSION = 3
+VERSION = "4.0.0"
+SCHEMA_VERSION = 4
 
 TOPOLOGIES = ("archipelago", "toroid")
 DEFAULT_TOPOLOGY = "archipelago"
@@ -93,6 +101,12 @@ MAX_FOOD = 35
 BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 BASE36_MAP = {ch: idx for idx, ch in enumerate(BASE36)}
 
+# Plate Tectonics parameters (v4.0 Phase 3)
+TECTONIC_INTERVAL = 40
+WILSON_PERIOD = 4800
+BASE_PLATE_SPEED = 0.0062  # ~1.24 tiles per 200-tick epoch at drift_rate=1.0
+MAX_PLATE_SPEED = 0.014
+
 # Region IDs (stored in flat bytearray for fast O(1) lookup)
 REGION_WATER = 0
 REGION_VERDANT = 1
@@ -100,12 +114,20 @@ REGION_STEPPE = 2
 REGION_HIGHLANDS = 3
 REGION_BOREAL = 4
 REGION_BRIDGE = 5
+REGION_OROGEN = 6
 
 CONTINENT_IDS: tuple[int, ...] = (
     REGION_VERDANT,
     REGION_STEPPE,
     REGION_HIGHLANDS,
     REGION_BOREAL,
+)
+
+BRIDGE_PAIRS: tuple[tuple[int, int, str, float], ...] = (
+    (REGION_VERDANT, REGION_STEPPE, "North Strait", 1.00),
+    (REGION_VERDANT, REGION_HIGHLANDS, "West Causeway", 1.00),
+    (REGION_STEPPE, REGION_BOREAL, "East Reef Spit", 0.72),
+    (REGION_HIGHLANDS, REGION_BOREAL, "South Shoal", 0.95),
 )
 
 # Physical environmental parameters per region (pure physics — no guild rules!)
@@ -176,6 +198,17 @@ BIOME_PROFILES: dict[int, dict[str, Any]] = {
         "cold_tax": 0.08,
         "carrion_decay": 0.08,
     },
+    REGION_OROGEN: {
+        "name": "Suture Ridge",
+        "short": "Ridge",
+        "richness": 0.62,      # alpine collision mountain chain between joined plates
+        "season_amp": 0.36,
+        "season_phase": 0.15,
+        "lat_amp": 0.16,
+        "drag": 0.28,          # steep rocky mountain passes
+        "cold_tax": 0.20,      # alpine altitude chill favors hardy/larger bodies
+        "carrion_decay": 0.036,
+    },
 }
 
 TOROID_BIOME: dict[str, Any] = {
@@ -244,6 +277,7 @@ ANSI_WATER = "\033[2;34m"
 ANSI_SHELF = "\033[36m"
 ANSI_COAST = "\033[2;37m"
 ANSI_BRIDGE = "\033[37m"
+ANSI_OROGEN = "\033[1;37m"
 ANSI_FRAME = "\033[2;37m"
 GUILD_COLORS = {
     "grazer": "\033[92m",      # bright green
@@ -270,6 +304,7 @@ HEATMAP_BIOME_CHARS_UNICODE = {
     REGION_HIGHLANDS: "▒",
     REGION_BOREAL: "░",
     REGION_BRIDGE: "═",
+    REGION_OROGEN: "█",
 }
 HEATMAP_BIOME_CHARS_ASCII = {
     REGION_WATER: "~",
@@ -278,6 +313,7 @@ HEATMAP_BIOME_CHARS_ASCII = {
     REGION_HIGHLANDS: "H",
     REGION_BOREAL: "B",
     REGION_BRIDGE: "=",
+    REGION_OROGEN: "M",
 }
 HEATMAP_BIOME_COLORS = {
     REGION_WATER: "\033[2;34m",      # deep blue ocean
@@ -286,6 +322,7 @@ HEATMAP_BIOME_COLORS = {
     REGION_HIGHLANDS: "\033[35m",    # terracotta/amber-magenta crags
     REGION_BOREAL: "\033[36m",       # icy boreal cyan
     REGION_BRIDGE: "\033[37m",       # pale stone bridge
+    REGION_OROGEN: "\033[1;37m",     # bright alpine collision suture ridge
 }
 
 HEATMAP_GUILD_GLYPHS = {
@@ -806,6 +843,215 @@ def build_archipelago_map(
     return region, fertility, caps
 
 
+def build_plate_templates(
+    width: int,
+    height: int,
+    seed: int,
+    base_region: bytearray | None = None,
+    base_fertility: list[float] | None = None,
+    base_caps: list[int] | None = None,
+) -> dict[str, Any]:
+    """Extract per-continent plate masks, bounding boxes, and bridge anchor templates.
+
+    Derived directly from `build_archipelago_map(width, height, seed)` so that at
+    zero tectonic displacement (`ix=0, iy=0`, all 4 bridges intact, no calved islands)
+    re-compositing the plates reproduces the exact v3.0 terrain bit-for-bit.
+    """
+    if base_region is None or base_fertility is None or base_caps is None:
+        base_region, base_fertility, base_caps = build_archipelago_map(width, height, seed)
+
+    plate_cells: dict[int, list[tuple[int, int, float, int]]] = {cid: [] for cid in CONTINENT_IDS}
+    plate_xy_sets: dict[int, set[tuple[int, int]]] = {cid: set() for cid in CONTINENT_IDS}
+
+    for y in range(height):
+        row_off = y * width
+        for x in range(width):
+            idx = row_off + x
+            reg = base_region[idx]
+            if reg in plate_cells:
+                plate_cells[reg].append((x, y, base_fertility[idx], base_caps[idx]))
+                plate_xy_sets[reg].add((x, y))
+
+    plate_bounds: dict[int, tuple[int, int, int, int]] = {}
+    plate_centroids: dict[int, tuple[float, float]] = {}
+    for cid in CONTINENT_IDS:
+        cells = plate_cells[cid]
+        xs = [c[0] for c in cells]
+        ys = [c[1] for c in cells]
+        plate_bounds[cid] = (min(xs), max(xs), min(ys), max(ys))
+        plate_centroids[cid] = (sum(xs) / len(xs), sum(ys) / len(ys))
+
+    # Partition initial REGION_BRIDGE connected components by the continent pair they touch.
+    visited_b: set[int] = set()
+    bridge_tiles_by_pair: dict[str, list[tuple[int, int, float, int]]] = {
+        f"{a}-{b}": [] for a, b, _, _ in BRIDGE_PAIRS
+    }
+    bridge_anchors: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {}
+    valid_pair_keys = set(bridge_tiles_by_pair.keys())
+
+    for idx, reg in enumerate(base_region):
+        if reg != REGION_BRIDGE or idx in visited_b:
+            continue
+        comp: list[int] = []
+        touched: dict[int, list[tuple[int, int]]] = {}
+        q: deque[int] = deque([idx])
+        visited_b.add(idx)
+        while q:
+            cur = q.popleft()
+            comp.append(cur)
+            cx, cy = cur % width, cur // width
+            for dx, dy in MOORE_DIRS:
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < width and 0 <= ny < height:
+                    nidx = ny * width + nx
+                    nreg = base_region[nidx]
+                    if nreg == REGION_BRIDGE and nidx not in visited_b:
+                        visited_b.add(nidx)
+                        q.append(nidx)
+                    elif nreg in plate_cells:
+                        touched.setdefault(nreg, []).append((nx, ny))
+        cids_hit = sorted(touched.keys())
+        pair_key: str | None = None
+        if len(cids_hit) == 2 and f"{cids_hit[0]}-{cids_hit[1]}" in valid_pair_keys:
+            pair_key = f"{cids_hit[0]}-{cids_hit[1]}"
+        else:
+            # Fallback for tiny maps where two bridges might touch: pick closest pair midpoint.
+            mx = sum(i % width for i in comp) / len(comp)
+            my = sum(i // width for i in comp) / len(comp)
+            best_pk = None
+            best_d = 1e18
+            for a, b, _, _ in BRIDGE_PAIRS:
+                ca = plate_centroids[a]
+                cb = plate_centroids[b]
+                pmx, pmy = 0.5 * (ca[0] + cb[0]), 0.5 * (ca[1] + cb[1])
+                d2 = (mx - pmx) ** 2 + (my - pmy) ** 2
+                if d2 < best_d:
+                    best_d = d2
+                    best_pk = f"{a}-{b}"
+            pair_key = best_pk
+        if pair_key is not None:
+            for bidx in comp:
+                bx, by = bidx % width, bidx // width
+                bridge_tiles_by_pair[pair_key].append((bx, by, base_fertility[bidx], base_caps[bidx]))
+            a_id, b_id = (int(p) for p in pair_key.split("-"))
+            if a_id in touched and b_id in touched and pair_key not in bridge_anchors:
+                # Pick closest pair of touching coastal anchors across the strait.
+                ta = touched[a_id]
+                tb = touched[b_id]
+                best_pair = min(
+                    ((pa, pb) for pa in ta for pb in tb),
+                    key=lambda pp: (pp[0][0] - pp[1][0]) ** 2 + (pp[0][1] - pp[1][1]) ** 2,
+                )
+                bridge_anchors[pair_key] = best_pair
+
+    bridge_specs: dict[str, dict[str, Any]] = {}
+    for pair_idx, (a, b, bname, stretch_scale) in enumerate(BRIDGE_PAIRS):
+        pk = f"{a}-{b}"
+        if pk in bridge_anchors:
+            aa, ab = bridge_anchors[pk]
+        else:
+            ca = plate_centroids[a]
+            cb = plate_centroids[b]
+            midx, midy = 0.5 * (ca[0] + cb[0]), 0.5 * (ca[1] + cb[1])
+            aa = min(plate_xy_sets[a], key=lambda p: (p[0] - midx) ** 2 + (p[1] - midy) ** 2)
+            ab = min(plate_xy_sets[b], key=lambda p: (p[0] - midx) ** 2 + (p[1] - midy) ** 2)
+        base_gap = math.hypot(ab[0] - aa[0], ab[1] - aa[1])
+        bridge_specs[pk] = {
+            "pair": (a, b),
+            "name": bname,
+            "stretch_scale": stretch_scale,
+            "anchor_a": aa,
+            "anchor_b": ab,
+            "base_gap": base_gap,
+            "salt": 0x4D2A91B7 ^ (pair_idx * 0x1F3D5B79),
+            "thicken_prob": 0.08 if (a == REGION_STEPPE and b == REGION_BOREAL) else 0.18,
+            "initial_tiles": bridge_tiles_by_pair[pk],
+        }
+
+    return {
+        "plate_cells": plate_cells,
+        "plate_bounds": plate_bounds,
+        "plate_centroids": plate_centroids,
+        "bridge_specs": bridge_specs,
+    }
+
+
+def carve_dynamic_bridge(
+    region: bytearray,
+    fertility: list[float],
+    caps: list[int],
+    width: int,
+    height: int,
+    ax: int,
+    ay: int,
+    bx: int,
+    by: int,
+    seed: int,
+    salt: int,
+    thicken_prob: float = 0.16,
+) -> list[int]:
+    """Deterministically carve a 4-connected meandering shoal bridge between two anchors."""
+    brng = random.Random(seed ^ salt)
+    dist = max(1, int(math.ceil(math.hypot(bx - ax, by - ay))))
+    steps = max(dist * 2, 4)
+    hypot_ab = max(1e-6, math.hypot(bx - ax, by - ay))
+    ux = -(by - ay) / hypot_ab
+    uy = (bx - ax) / hypot_ab
+    bend_amp = max(0.6, min(2.2, hypot_ab * 0.14))
+    bend_dir = 1.0 if brng.random() < 0.5 else -1.0
+    phase_x = brng.uniform(0.0, 2.0 * math.pi)
+    carved: list[int] = []
+
+    prev_x, prev_y = ax, ay
+    for i in range(steps + 1):
+        t = i / steps
+        wobble = bend_dir * bend_amp * math.sin(math.pi * t)
+        px = max(1, min(width - 2, int(round(ax + (bx - ax) * t + ux * wobble))))
+        py = max(1, min(height - 2, int(round(ay + (by - ay) * t + uy * wobble))))
+        cx_cur, cy_cur = prev_x, prev_y
+        while cx_cur != px or cy_cur != py:
+            if abs(px - cx_cur) >= abs(py - cy_cur):
+                cx_cur += 1 if px > cx_cur else -1
+            else:
+                cy_cur += 1 if py > cy_cur else -1
+            idx = cy_cur * width + cx_cur
+            if region[idx] == REGION_WATER:
+                region[idx] = REGION_BRIDGE
+                wob = 0.03 * math.sin(0.6 * cx_cur + 0.5 * cy_cur + phase_x)
+                fert = clamp(0.11 + wob, 0.08, 0.16)
+                fertility[idx] = fert
+                caps[idx] = max(3, min(6, int(round(3 + 16 * fert))))
+                carved.append(idx)
+                if brng.random() < thicken_prob:
+                    nx = cx_cur + (0 if abs(bx - ax) > abs(by - ay) else 1)
+                    ny = cy_cur + (1 if abs(bx - ax) > abs(by - ay) else 0)
+                    if 1 <= nx < width - 1 and 1 <= ny < height - 1:
+                        nidx = ny * width + nx
+                        if region[nidx] == REGION_WATER:
+                            region[nidx] = REGION_BRIDGE
+                            fertility[nidx] = fert
+                            caps[nidx] = caps[idx]
+                            carved.append(nidx)
+        prev_x, prev_y = px, py
+    return carved
+
+
+def vector_compass(vx: float, vy: float) -> tuple[str, tuple[int, int]]:
+    """Convert a 2D drift vector into a compact compass label and (-1/0/1) arrow key."""
+    mag = math.hypot(vx, vy)
+    if mag < 1e-6:
+        return "·", (0, 0)
+    nx = vx / mag
+    ny = vy / mag
+    ax = 1 if nx > 0.38 else (-1 if nx < -0.38 else 0)
+    ay = 1 if ny > 0.38 else (-1 if ny < -0.38 else 0)
+    labels = {
+        (1, 0): "E", (1, -1): "NE", (0, -1): "N", (-1, -1): "NW",
+        (-1, 0): "W", (-1, 1): "SW", (0, 1): "S", (1, 1): "SE", (0, 0): "·",
+    }
+    return labels[(ax, ay)], (ax, ay)
+
+
 def build_marine_map(
     width: int,
     height: int,
@@ -1071,6 +1317,194 @@ class CladeRecord:
 
 
 @dataclass
+class TectonicPlate:
+    """State of one moving continental tectonic plate."""
+    plate_id: int
+    ox: float = 0.0
+    oy: float = 0.0
+    ix: int = 0
+    iy: int = 0
+    vx: float = 0.0
+    vy: float = 0.0
+    total_drift: float = 0.0
+    calved: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "plate_id": self.plate_id,
+            "ox": self.ox,
+            "oy": self.oy,
+            "ix": self.ix,
+            "iy": self.iy,
+            "vx": self.vx,
+            "vy": self.vy,
+            "total_drift": self.total_drift,
+            "calved": self.calved,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TectonicPlate":
+        return cls(
+            plate_id=int(data["plate_id"]),
+            ox=float(data.get("ox", 0.0)),
+            oy=float(data.get("oy", 0.0)),
+            ix=int(data.get("ix", 0)),
+            iy=int(data.get("iy", 0)),
+            vx=float(data.get("vx", 0.0)),
+            vy=float(data.get("vy", 0.0)),
+            total_drift=float(data.get("total_drift", 0.0)),
+            calved=bool(data.get("calved", False)),
+        )
+
+
+@dataclass
+class CalvedIsland:
+    """A detached coastal peninsula fragment drifting independently as a micro-island."""
+    island_id: str
+    parent_plate: int
+    origin_tick: int
+    tiles: list[tuple[int, int]]
+    ox: float
+    oy: float
+    ix: int
+    iy: int
+    vx: float
+    vy: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "island_id": self.island_id,
+            "parent_plate": self.parent_plate,
+            "origin_tick": self.origin_tick,
+            "tiles": [[x, y] for x, y in self.tiles],
+            "ox": self.ox,
+            "oy": self.oy,
+            "ix": self.ix,
+            "iy": self.iy,
+            "vx": self.vx,
+            "vy": self.vy,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "CalvedIsland":
+        return cls(
+            island_id=str(data["island_id"]),
+            parent_plate=int(data["parent_plate"]),
+            origin_tick=int(data["origin_tick"]),
+            tiles=[(int(p[0]), int(p[1])) for p in data.get("tiles", [])],
+            ox=float(data.get("ox", 0.0)),
+            oy=float(data.get("oy", 0.0)),
+            ix=int(data.get("ix", 0)),
+            iy=int(data.get("iy", 0)),
+            vx=float(data.get("vx", 0.0)),
+            vy=float(data.get("vy", 0.0)),
+        )
+
+
+@dataclass
+class TectonicState:
+    """Full serializable state of the 4-plate Wilson-cycle tectonic system."""
+    plates: dict[int, TectonicPlate]
+    bridge_intact: dict[str, bool]
+    active_collisions: list[list[int]] = field(default_factory=list)
+    calved_islands: list[CalvedIsland] = field(default_factory=list)
+    drift_rate: float = 1.0
+    tectonic_interval: int = TECTONIC_INTERVAL
+    pulses: int = 0
+    total_rifts: int = 0
+    total_bridges_formed: int = 0
+    total_collisions: int = 0
+    total_calvings: int = 0
+    next_island_num: int = 1
+    origin_tick: int = 0
+
+    def total_drift_distance(self) -> float:
+        return sum(p.total_drift for p in self.plates.values())
+
+    def intact_bridge_count(self) -> int:
+        welded = {f"{p[0]}-{p[1]}" for p in self.active_collisions}
+        return sum(1 for k, v in self.bridge_intact.items() if v and k not in welded)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "plates": {str(pid): p.to_dict() for pid, p in sorted(self.plates.items())},
+            "bridge_intact": dict(self.bridge_intact),
+            "active_collisions": [list(pair) for pair in self.active_collisions],
+            "calved_islands": [isl.to_dict() for isl in self.calved_islands],
+            "drift_rate": self.drift_rate,
+            "tectonic_interval": self.tectonic_interval,
+            "pulses": self.pulses,
+            "total_rifts": self.total_rifts,
+            "total_bridges_formed": self.total_bridges_formed,
+            "total_collisions": self.total_collisions,
+            "total_calvings": self.total_calvings,
+            "next_island_num": self.next_island_num,
+            "origin_tick": self.origin_tick,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TectonicState":
+        plates = {
+            int(pid): TectonicPlate.from_dict(pdata)
+            for pid, pdata in data["plates"].items()
+        }
+        bridge_intact = {
+            str(k): bool(v)
+            for k, v in data.get("bridge_intact", {f"{a}-{b}": True for a, b, _, _ in BRIDGE_PAIRS}).items()
+        }
+        return cls(
+            plates=plates,
+            bridge_intact=bridge_intact,
+            active_collisions=[[int(p[0]), int(p[1])] for p in data.get("active_collisions", [])],
+            calved_islands=[CalvedIsland.from_dict(i) for i in data.get("calved_islands", [])],
+            drift_rate=float(data.get("drift_rate", 1.0)),
+            tectonic_interval=int(data.get("tectonic_interval", TECTONIC_INTERVAL)),
+            pulses=int(data.get("pulses", 0)),
+            total_rifts=int(data.get("total_rifts", 0)),
+            total_bridges_formed=int(data.get("total_bridges_formed", 0)),
+            total_collisions=int(data.get("total_collisions", 0)),
+            total_calvings=int(data.get("total_calvings", 0)),
+            next_island_num=int(data.get("next_island_num", 1)),
+            origin_tick=int(data.get("origin_tick", 0)),
+        )
+
+
+def build_initial_tectonic_state(
+    seed: int,
+    drift_rate: float = 1.0,
+    tectonic_interval: int = TECTONIC_INTERVAL,
+    origin_tick: int = 0,
+) -> TectonicState:
+    """Create deterministic initial plate velocities for a 4-continent Wilson cycle."""
+    prng = random.Random(seed ^ 0x5E4C71A3)
+    # Seeded shear + divergence/convergence bias: two adjacent plates drift apart
+    # (straining slender isthmuses early) while an opposing pair drifts obliquely inward.
+    base_angles = {
+        REGION_VERDANT: math.radians(prng.uniform(-35.0, 25.0)),     # gently E/NE (toward Steppe or N)
+        REGION_STEPPE: math.radians(prng.uniform(-120.0, -55.0)),    # gently N/NW (stretching East Reef Spit!)
+        REGION_HIGHLANDS: math.radians(prng.uniform(115.0, 175.0)),  # gently W/SW (opening West Causeway)
+        REGION_BOREAL: math.radians(prng.uniform(35.0, 95.0)),       # gently SE/S (widening East Reef Spit!)
+    }
+    plates: dict[int, TectonicPlate] = {}
+    for cid in CONTINENT_IDS:
+        spd = BASE_PLATE_SPEED * drift_rate * prng.uniform(0.85, 1.18)
+        ang = base_angles[cid]
+        plates[cid] = TectonicPlate(
+            plate_id=cid,
+            vx=math.cos(ang) * spd,
+            vy=math.sin(ang) * spd,
+        )
+    bridge_intact = {f"{a}-{b}": True for a, b, _, _ in BRIDGE_PAIRS}
+    return TectonicState(
+        plates=plates,
+        bridge_intact=bridge_intact,
+        drift_rate=drift_rate,
+        tectonic_interval=max(1, int(tectonic_interval)),
+        origin_tick=origin_tick,
+    )
+
+
+@dataclass
 class EpochReport:
     start_tick: int
     end_tick: int
@@ -1102,6 +1536,12 @@ class EpochReport:
     amphibious_crossings: int = 0
     habitat_shifts: list[dict[str, Any]] = field(default_factory=list)
     marine_reseeds: list[int] = field(default_factory=list)
+    # Plate Tectonics telemetry (v4.0)
+    tectonic_shifts: int = 0
+    tectonic_rifts: list[dict[str, Any]] = field(default_factory=list)
+    tectonic_bridges: list[dict[str, Any]] = field(default_factory=list)
+    tectonic_collisions: list[dict[str, Any]] = field(default_factory=list)
+    tectonic_calvings: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -1109,7 +1549,7 @@ class EpochReport:
 # ---------------------------------------------------------------------------
 
 class TerrariumWorld:
-    """Self-contained artificial life world (archipelago + marine or toroid) with lossless JSON."""
+    """Self-contained artificial life world (archipelago + marine + tectonics or toroid) with lossless JSON."""
 
     def __init__(
         self,
@@ -1121,6 +1561,10 @@ class TerrariumWorld:
         topology: str = "toroid",
         marine: bool = False,
         marine_max_pop: int | None = None,
+        tectonics: bool = False,
+        drift_rate: float = 1.0,
+        tectonic_interval: int = TECTONIC_INTERVAL,
+        tectonics_state: TectonicState | None = None,
     ) -> None:
         if topology not in TOPOLOGIES:
             raise ValueError(f"Unsupported topology: {topology!r} (expected one of {TOPOLOGIES})")
@@ -1130,6 +1574,8 @@ class TerrariumWorld:
         else:
             if marine:
                 raise ValueError("Marine ecosystem requires 'archipelago' topology")
+            if tectonics:
+                raise ValueError("Plate tectonics requires 'archipelago' topology")
             if width < 8 or height < 8:
                 raise ValueError("World dimensions must be at least 8x8")
 
@@ -1140,6 +1586,11 @@ class TerrariumWorld:
         self.max_pop = max_pop
         self.topology = topology
         self.marine = bool(marine)
+        self.tectonics = bool(tectonics)
+        self.tectonics_state: TectonicState | None = None
+        self.plate_templates: dict[str, Any] | None = None
+        self.base_fert_lookup: dict[int, dict[tuple[int, int], tuple[float, int]]] = {}
+        self.plate_owner: list[int] = [0] * (width * height)
         self.tick = 0
         self.epoch = 0
         self.next_creature_id = 1
@@ -1150,6 +1601,14 @@ class TerrariumWorld:
 
         if topology == "archipelago":
             self.region, self.fertility, self.food_caps = build_archipelago_map(width, height, seed)
+            self.plate_templates = build_plate_templates(
+                width, height, seed, self.region, self.fertility, self.food_caps
+            )
+            self.base_fert_lookup = {
+                cid: {(x, y): (fert, cap) for x, y, fert, cap in cells}
+                for cid, cells in self.plate_templates["plate_cells"].items()
+            }
+            self.plate_owner = [r if r in CONTINENT_IDS else 0 for r in self.region]
             (
                 self.water_depth,
                 self.land_depth,
@@ -1172,6 +1631,24 @@ class TerrariumWorld:
                 else max(24, int(round(len(self.water_indices) * 0.042)))
             )
             self.marine_max_pop = default_m_max if marine_max_pop is None else max(4, int(marine_max_pop))
+
+            if self.tectonics:
+                self.tectonics_state = (
+                    tectonics_state
+                    if tectonics_state is not None
+                    else build_initial_tectonic_state(
+                        seed, drift_rate=drift_rate, tectonic_interval=tectonic_interval
+                    )
+                )
+                st = self.tectonics_state
+                needs_rebuild = (
+                    any(p.ix != 0 or p.iy != 0 for p in st.plates.values())
+                    or any(not v for v in st.bridge_intact.values())
+                    or bool(st.calved_islands)
+                    or bool(st.active_collisions)
+                )
+                if needs_rebuild:
+                    self._rebuild_tectonic_map(translate_world=False)
         else:
             self.region = bytearray([REGION_VERDANT] * (width * height))
             self.fertility, self.food_caps = build_fertility_map(width, height, seed)
@@ -1210,6 +1687,9 @@ class TerrariumWorld:
         marine: bool | None = None,
         marine_pop: int | None = None,
         marine_max_pop: int | None = None,
+        tectonics: bool | None = None,
+        drift_rate: float = 1.0,
+        tectonic_interval: int = TECTONIC_INTERVAL,
     ) -> "TerrariumWorld":
         if topology not in TOPOLOGIES:
             raise ValueError(f"Unsupported topology: {topology!r}")
@@ -1220,12 +1700,14 @@ class TerrariumWorld:
             pop0 = ARCHIPELAGO_INIT_POP if init_pop is None else init_pop
             cap_pop = ARCHIPELAGO_MAX_POP if max_pop is None else max_pop
             use_marine = True if marine is None else bool(marine)
+            use_tectonics = True if tectonics is None else bool(tectonics)
         else:
             w = TOROID_WIDTH if width is None else width
             h = TOROID_HEIGHT if height is None else height
             pop0 = TOROID_INIT_POP if init_pop is None else init_pop
             cap_pop = TOROID_MAX_POP if max_pop is None else max_pop
             use_marine = False if marine is None else bool(marine)
+            use_tectonics = False if tectonics is None else bool(tectonics)
 
         actual_seed = seed if seed is not None else random.SystemRandom().randint(1, 2**31 - 1)
         world = cls(
@@ -1237,6 +1719,9 @@ class TerrariumWorld:
             topology=topology,
             marine=use_marine,
             marine_max_pop=marine_max_pop,
+            tectonics=use_tectonics,
+            drift_rate=drift_rate,
+            tectonic_interval=tectonic_interval,
         )
 
         # Seed initial lushness proportional to land terrain caps (~75% full).
@@ -1433,6 +1918,705 @@ class TerrariumWorld:
         self._refresh_clade_stats()
         self._record_history_snapshot()
         return dict(spawned)
+
+    def enable_tectonics(
+        self,
+        drift_rate: float = 1.0,
+        tectonic_interval: int = TECTONIC_INTERVAL,
+        record_event: bool = True,
+    ) -> TectonicState:
+        """Awaken Phase 3 Plate Tectonics on an existing archipelago world without disturbing current tiles."""
+        if self.topology != "archipelago":
+            raise ValueError("Plate tectonics requires 'archipelago' topology")
+        if drift_rate <= 0.0:
+            raise ValueError("drift_rate must be positive")
+        self.tectonics = True
+        self.tectonics_state = build_initial_tectonic_state(
+            self.seed,
+            drift_rate=drift_rate,
+            tectonic_interval=tectonic_interval,
+            origin_tick=self.tick,
+        )
+        if record_event:
+            self._log_event({
+                "type": "tectonic_awakening",
+                "tick": self.tick,
+                "drift_rate": round(drift_rate, 3),
+                "interval": max(1, int(tectonic_interval)),
+            })
+        self._record_history_snapshot()
+        return self.tectonics_state
+
+    def _plate_allowed_offsets(self, cid: int) -> tuple[float, float, float, float]:
+        """Return safe (min_ox, max_ox, min_oy, max_oy) keeping plate inside a 1-tile ocean rim."""
+        assert self.plate_templates is not None
+        min_x, max_x, min_y, max_y = self.plate_templates["plate_bounds"][cid]
+        return (
+            float(1 - min_x),
+            float((self.width - 2) - max_x),
+            float(1 - min_y),
+            float((self.height - 2) - max_y),
+        )
+
+    def _try_calve_island(
+        self,
+        cid: int,
+        old_plate_ix: int,
+        old_plate_iy: int,
+        report: EpochReport | None = None,
+    ) -> tuple[CalvedIsland, dict[tuple[int, int], tuple[int, int]]] | None:
+        """Detach a small trailing peninsula lobe from plate `cid` into a drifting micro-island."""
+        assert self.tectonics_state is not None and self.plate_templates is not None
+        st = self.tectonics_state
+        p = st.plates[cid]
+        if p.calved:
+            return None
+
+        excluded = {
+            xy for isl in st.calved_islands if isl.parent_plate == cid for xy in isl.tiles
+        }
+        base_xy = {
+            (x, y) for x, y, _, _ in self.plate_templates["plate_cells"][cid]
+            if (x, y) not in excluded
+        }
+        if len(base_xy) < 48:
+            return None
+
+        cx = sum(x for x, _ in base_xy) / len(base_xy)
+        cy = sum(y for _, y in base_xy) / len(base_xy)
+        vmag = math.hypot(p.vx, p.vy)
+        if vmag > 1e-6:
+            tx, ty = -p.vx / vmag, -p.vy / vmag
+        else:
+            tx, ty = (cx - 0.5 * self.width), (cy - 0.5 * self.height)
+            tmag = max(1e-6, math.hypot(tx, ty))
+            tx, ty = tx / tmag, ty / tmag
+
+        # Seed calving on the trailing tip farthest along (-vx, -vy)
+        def trail_score(pt: tuple[int, int]) -> float:
+            return (pt[0] - cx) * tx + (pt[1] - cy) * ty
+
+        seed_pt = max(base_xy, key=trail_score)
+        target_n = max(8, min(24, int(round(len(base_xy) * 0.065))))
+
+        # Grow a compact connected peninsula cluster from the trailing tip
+        island_set: set[tuple[int, int]] = {seed_pt}
+        frontier: list[tuple[int, int]] = [seed_pt]
+        while len(island_set) < target_n and frontier:
+            frontier.sort(key=trail_score, reverse=True)
+            cur = frontier.pop(0)
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nb = (cur[0] + dx, cur[1] + dy)
+                if nb in base_xy and nb not in island_set:
+                    island_set.add(nb)
+                    frontier.append(nb)
+                    if len(island_set) >= target_n:
+                        break
+
+        rem = base_xy - island_set
+        if len(rem) < 32:
+            return None
+
+        # Verify main continent remains a single connected landmass (>= 92% in main component)
+        start_r = next(iter(rem))
+        vis: set[tuple[int, int]] = {start_r}
+        q: deque[tuple[int, int]] = deque([start_r])
+        while q:
+            cur = q.popleft()
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nb = (cur[0] + dx, cur[1] + dy)
+                if nb in rem and nb not in vis:
+                    vis.add(nb)
+                    q.append(nb)
+        if len(vis) < int(len(rem) * 0.92):
+            return None
+
+        # Place the newly calved island 2 tiles back along trailing direction so a crisp strait opens
+        sep_x = int(round(tx * 2.0))
+        sep_y = int(round(ty * 2.0))
+        if sep_x == 0 and sep_y == 0:
+            sep_x = 1 if tx >= 0 else -1
+        isl_ix = p.ix + sep_x
+        isl_iy = p.iy + sep_y
+
+        # Ensure island fits inside basin bounds [1, width-2] x [1, height-2]
+        if any(
+            not (1 <= x + isl_ix <= self.width - 2 and 1 <= y + isl_iy <= self.height - 2)
+            for x, y in island_set
+        ):
+            sep_x = 1 if sep_x > 0 else (-1 if sep_x < 0 else 0)
+            sep_y = 1 if sep_y > 0 else (-1 if sep_y < 0 else 0)
+            isl_ix = p.ix + sep_x
+            isl_iy = p.iy + sep_y
+            if any(
+                not (1 <= x + isl_ix <= self.width - 2 and 1 <= y + isl_iy <= self.height - 2)
+                for x, y in island_set
+            ):
+                return None
+
+        # Give the micro-island a slower, gently divergent velocity so it stays isolated
+        isl_vx = p.vx * 0.25 + tx * BASE_PLATE_SPEED * st.drift_rate * 0.45
+        isl_vy = p.vy * 0.25 + ty * BASE_PLATE_SPEED * st.drift_rate * 0.45
+        isl_id = f"Isle-{st.next_island_num}"
+        st.next_island_num += 1
+        isl = CalvedIsland(
+            island_id=isl_id,
+            parent_plate=cid,
+            origin_tick=self.tick,
+            tiles=sorted(island_set),
+            ox=float(isl_ix),
+            oy=float(isl_iy),
+            ix=isl_ix,
+            iy=isl_iy,
+            vx=isl_vx,
+            vy=isl_vy,
+        )
+        st.calved_islands.append(isl)
+        p.calved = True
+        st.total_calvings += 1
+
+        # Map pre-pulse world coordinates of these peninsula tiles to the island's jump delta
+        # so flora and founder creatures physically ride the newly calved island!
+        jump_dx = isl_ix - old_plate_ix
+        jump_dy = isl_iy - old_plate_iy
+        calved_map = {(bx + old_plate_ix, by + old_plate_iy): (jump_dx, jump_dy) for bx, by in island_set}
+
+        evt = {
+            "type": "tectonic_calving",
+            "tick": self.tick,
+            "island": isl_id,
+            "parent": cid,
+            "tiles": len(isl.tiles),
+        }
+        self._log_event(evt)
+        if report is not None:
+            report.tectonic_calvings.append(evt)
+        return isl, calved_map
+
+    def _find_nearest_walkable(
+        self,
+        sx: int,
+        sy: int,
+        aquatic: float,
+        prefer_continent: int = 0,
+    ) -> tuple[int, int]:
+        """Local BFS finding the closest legal tile for a displaced creature after a tectonic shift."""
+        w, h = self.width, self.height
+        sx = max(0, min(w - 1, sx))
+        sy = max(0, min(h - 1, sy))
+        if self._is_walkable(sx, sy, aquatic):
+            return sx, sy
+
+        visited = {sy * w + sx}
+        q: deque[tuple[int, int, int]] = deque([(sx, sy, 0)])
+        fallback: tuple[int, int] | None = None
+        while q:
+            cx, cy, dist = q.popleft()
+            if dist > 18 and fallback is not None:
+                return fallback
+            for dx, dy in MOORE_DIRS:
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < w and 0 <= ny < h:
+                    nidx = ny * w + nx
+                    if nidx in visited:
+                        continue
+                    visited.add(nidx)
+                    if self._is_walkable(nx, ny, aquatic):
+                        if prefer_continent and self.region[nidx] == prefer_continent:
+                            return nx, ny
+                        if fallback is None:
+                            fallback = (nx, ny)
+                            if not prefer_continent or dist >= 5:
+                                return fallback
+                    if dist < 24:
+                        q.append((nx, ny, dist + 1))
+        if fallback is not None:
+            return fallback
+        # Ultimate global fallback (guaranteed non-empty)
+        dom = classify_domain(aquatic)
+        if dom == "marine" and self.water_indices:
+            idx = self.water_indices[0]
+            return idx % w, idx // w
+        if dom == "amphibious":
+            for idx in self.shelf_indices or self.land_indices:
+                if self._is_walkable(idx % w, idx // w, aquatic):
+                    return idx % w, idx // w
+        idx = self.land_indices[0]
+        return idx % w, idx // w
+
+    def _rebuild_tectonic_map(
+        self,
+        translate_world: bool = True,
+        old_plate_offsets: dict[int, tuple[int, int]] | None = None,
+        old_isl_offsets: list[tuple[int, int]] | None = None,
+        just_calved_map: dict[tuple[int, int], tuple[int, int]] | None = None,
+        report: EpochReport | None = None,
+    ) -> None:
+        """Composite current tectonic plate offsets, suture ridges, calved islands & dynamic bridges."""
+        assert self.tectonics_state is not None and self.plate_templates is not None
+        st = self.tectonics_state
+        tpl = self.plate_templates
+        w, h = self.width, self.height
+        area = w * h
+
+        old_region = bytes(self.region) if translate_world else b""
+        old_food = bytes(self.food) if translate_world else b""
+        old_carrion = dict(self.carrion) if translate_world else {}
+        old_owner = list(self.plate_owner) if translate_world else []
+
+        calved_by_plate: dict[int, set[tuple[int, int]]] = {cid: set() for cid in CONTINENT_IDS}
+        for isl in st.calved_islands:
+            calved_by_plate[isl.parent_plate].update(isl.tiles)
+
+        new_region = bytearray(area)
+        new_fert = [0.0] * area
+        new_caps = [0] * area
+        new_owner = [0] * area
+        colliding_pairs: set[tuple[int, int]] = set()
+        shifted_plate_xy: dict[int, set[tuple[int, int]]] = {cid: set() for cid in CONTINENT_IDS}
+
+        # 1. Stamp each of the 4 continental plates at its current (ix, iy) offset.
+        for cid in CONTINENT_IDS:
+            p = st.plates[cid]
+            ix, iy = p.ix, p.iy
+            excluded = calved_by_plate[cid]
+            for bx, by, fert, cap in tpl["plate_cells"][cid]:
+                if (bx, by) in excluded:
+                    continue
+                tx = bx + ix
+                ty = by + iy
+                if not (0 <= tx < w and 0 <= ty < h):
+                    continue
+                tidx = ty * w + tx
+                prev_reg = new_region[tidx]
+                if prev_reg == REGION_WATER:
+                    new_region[tidx] = cid
+                    new_fert[tidx] = fert
+                    new_caps[tidx] = cap
+                    new_owner[tidx] = cid
+                elif prev_reg in CONTINENT_IDS and prev_reg != cid:
+                    # Direct plate overlap -> tectonic suture orogeny!
+                    colliding_pairs.add((min(prev_reg, cid), max(prev_reg, cid)))
+                    avg_f = clamp(0.16 + 0.42 * 0.5 * (new_fert[tidx] + fert), 0.14, 0.58)
+                    new_region[tidx] = REGION_OROGEN
+                    new_fert[tidx] = avg_f
+                    new_caps[tidx] = max(5, min(18, int(round(5 + 16 * avg_f))))
+                    new_owner[tidx] = cid
+                shifted_plate_xy[cid].add((tx, ty))
+
+        # 2. Detect direct coast-to-coast contact between distinct continents -> uplift suture seam.
+        seam_tiles: set[int] = set()
+        for y in range(h):
+            row_off = y * w
+            for x in range(w):
+                idx = row_off + x
+                reg = new_region[idx]
+                if reg not in CONTINENT_IDS:
+                    continue
+                if x + 1 < w:
+                    r_right = new_region[idx + 1]
+                    if r_right in CONTINENT_IDS and r_right != reg:
+                        colliding_pairs.add((min(reg, r_right), max(reg, r_right)))
+                        seam_tiles.add(idx)
+                        seam_tiles.add(idx + 1)
+                if y + 1 < h:
+                    r_down = new_region[idx + w]
+                    if r_down in CONTINENT_IDS and r_down != reg:
+                        colliding_pairs.add((min(reg, r_down), max(reg, r_down)))
+                        seam_tiles.add(idx)
+                        seam_tiles.add(idx + w)
+        for idx in seam_tiles:
+            avg_f = clamp(0.16 + 0.38 * new_fert[idx], 0.14, 0.56)
+            new_region[idx] = REGION_OROGEN
+            new_fert[idx] = avg_f
+            new_caps[idx] = max(5, min(18, int(round(5 + 16 * avg_f))))
+
+        # 3. Stamp calved micro-islands (retaining their parent continent's biome physics).
+        for k, isl in enumerate(st.calved_islands):
+            owner_code = 100 + k
+            fmap = self.base_fert_lookup[isl.parent_plate]
+            for bx, by in isl.tiles:
+                tx = bx + isl.ix
+                ty = by + isl.iy
+                if not (0 <= tx < w and 0 <= ty < h):
+                    continue
+                tidx = ty * w + tx
+                fert, cap = fmap.get((bx, by), (0.35, 14))
+                if new_region[tidx] == REGION_WATER:
+                    new_region[tidx] = isl.parent_plate
+                    new_fert[tidx] = fert
+                    new_caps[tidx] = cap
+                    new_owner[tidx] = owner_code
+                elif new_region[tidx] in CONTINENT_IDS and new_region[tidx] != isl.parent_plate:
+                    new_region[tidx] = REGION_OROGEN
+                    new_fert[tidx] = clamp(0.18 + 0.35 * fert, 0.14, 0.55)
+                    new_caps[tidx] = max(5, min(16, int(round(5 + 14 * new_fert[tidx]))))
+
+        # 4. Evaluate and carve dynamic land bridges (stretching, rifting, re-uplift).
+        for a, b, bname, stretch_scale in BRIDGE_PAIRS:
+            pk = f"{a}-{b}"
+            if (a, b) in colliding_pairs:
+                continue
+            spec = tpl["bridge_specs"][pk]
+            pa = st.plates[a]
+            pb = st.plates[b]
+            ax0, ay0 = spec["anchor_a"]
+            bx0, by0 = spec["anchor_b"]
+            ax = max(1, min(w - 2, ax0 + pa.ix))
+            ay = max(1, min(h - 2, ay0 + pa.iy))
+            bx = max(1, min(w - 2, bx0 + pb.ix))
+            by = max(1, min(h - 2, by0 + pb.iy))
+            if (ax, ay) not in shifted_plate_xy[a] and shifted_plate_xy[a]:
+                ax, ay = min(shifted_plate_xy[a], key=lambda pt: (pt[0] - ax) ** 2 + (pt[1] - ay) ** 2)
+            if (bx, by) not in shifted_plate_xy[b] and shifted_plate_xy[b]:
+                bx, by = min(shifted_plate_xy[b], key=lambda pt: (pt[0] - bx) ** 2 + (pt[1] - by) ** 2)
+
+            cur_gap = math.hypot(bx - ax, by - ay)
+            base_gap = spec["base_gap"]
+            stretch_tol = max(1.8, min(4.2, w * 0.020)) * stretch_scale
+            was_intact = st.bridge_intact.get(pk, True)
+
+            if translate_world:
+                if was_intact and cur_gap > base_gap + stretch_tol:
+                    st.bridge_intact[pk] = False
+                    st.total_rifts += 1
+                    evt = {
+                        "type": "tectonic_rift",
+                        "tick": self.tick,
+                        "pair": [a, b],
+                        "name": bname,
+                        "gap": round(cur_gap, 1),
+                    }
+                    self._log_event(evt)
+                    if report is not None:
+                        report.tectonic_rifts.append(evt)
+                elif (not was_intact) and cur_gap <= max(2.0, base_gap - 0.4):
+                    st.bridge_intact[pk] = True
+                    st.total_bridges_formed += 1
+                    evt = {
+                        "type": "tectonic_bridge",
+                        "tick": self.tick,
+                        "pair": [a, b],
+                        "name": bname,
+                        "gap": round(cur_gap, 1),
+                    }
+                    self._log_event(evt)
+                    if report is not None:
+                        report.tectonic_bridges.append(evt)
+
+            if st.bridge_intact.get(pk, False):
+                if (
+                    pa.ix == 0 and pa.iy == 0 and pb.ix == 0 and pb.iy == 0
+                    and not st.calved_islands
+                ):
+                    for tx, ty, bfert, bcap in spec["initial_tiles"]:
+                        tidx = ty * w + tx
+                        if new_region[tidx] == REGION_WATER:
+                            new_region[tidx] = REGION_BRIDGE
+                            new_fert[tidx] = bfert
+                            new_caps[tidx] = bcap
+                else:
+                    carve_dynamic_bridge(
+                        new_region, new_fert, new_caps, w, h,
+                        ax, ay, bx, by, self.seed, spec["salt"], spec["thicken_prob"],
+                    )
+
+        # 5. Log newly formed continental collisions or separations.
+        prev_col = {tuple(pair) for pair in st.active_collisions}
+        if translate_world:
+            for pair in sorted(colliding_pairs - prev_col):
+                st.total_collisions += 1
+                evt = {
+                    "type": "tectonic_collision",
+                    "tick": self.tick,
+                    "pair": [pair[0], pair[1]],
+                }
+                self._log_event(evt)
+                if report is not None:
+                    report.tectonic_collisions.append(evt)
+            for pair in sorted(prev_col - colliding_pairs):
+                self._log_event({
+                    "type": "tectonic_separation",
+                    "tick": self.tick,
+                    "pair": [pair[0], pair[1]],
+                })
+        st.active_collisions = [list(pair) for pair in sorted(colliding_pairs)]
+
+        # 6. Install new terrain & recompute marine bathymetry, moisture & ocean currents.
+        self.region = new_region
+        self.fertility = new_fert
+        self.food_caps = new_caps
+        self.plate_owner = new_owner
+        (
+            self.water_depth,
+            self.land_depth,
+            self.marine_fertility,
+            self.marine_caps,
+            self.cur_x,
+            self.cur_y,
+        ) = build_marine_map(w, h, self.seed, self.region)
+        self.land_indices = [i for i, r in enumerate(self.region) if r != REGION_WATER]
+        self.water_indices = [i for i, r in enumerate(self.region) if r == REGION_WATER]
+        self.shelf_indices = [i for i in self.water_indices if self.water_depth[i] <= SHELF_MAX_DEPTH]
+        self.pelagic_indices = [i for i in self.water_indices if self.water_depth[i] > SHELF_MAX_DEPTH]
+        self.continent_indices = {
+            cid: [i for i, r in enumerate(self.region) if r == cid]
+            for cid in CONTINENT_IDS
+        }
+
+        if not translate_world:
+            return
+
+        # 7. Translate flora, carrion & creatures smoothly onto the shifted crust!
+        owner_delta: dict[int, tuple[int, int]] = {}
+        if old_plate_offsets:
+            for cid in CONTINENT_IDS:
+                ox0, oy0 = old_plate_offsets[cid]
+                owner_delta[cid] = (st.plates[cid].ix - ox0, st.plates[cid].iy - oy0)
+        if old_isl_offsets:
+            for k, (ox0, oy0) in enumerate(old_isl_offsets):
+                if k < len(st.calved_islands):
+                    owner_delta[100 + k] = (st.calved_islands[k].ix - ox0, st.calved_islands[k].iy - oy0)
+
+        calved_lookup = just_calved_map or {}
+        new_food = bytearray(area)
+        new_carrion: dict[int, float] = {}
+
+        # First preserve stationary same-medium tiles (water->water, static bridges)
+        for idx in range(area):
+            if old_owner[idx] != 0:
+                continue
+            was_w = old_region[idx] == REGION_WATER
+            now_w = new_region[idx] == REGION_WATER
+            if was_w == now_w:
+                cap = self.marine_caps[idx] if now_w else new_caps[idx]
+                if now_w and not self.marine:
+                    continue
+                new_food[idx] = min(cap, old_food[idx])
+                if idx in old_carrion:
+                    new_carrion[idx] = old_carrion[idx]
+
+        # Next translate plate & island flora/carrion along their exact displacement vectors
+        for idx in range(area):
+            own = old_owner[idx]
+            if own == 0:
+                continue
+            ox_c, oy_c = idx % w, idx // w
+            if (ox_c, oy_c) in calved_lookup:
+                ddx, ddy = calved_lookup[(ox_c, oy_c)]
+            else:
+                ddx, ddy = owner_delta.get(own, (0, 0))
+            nx, ny = ox_c + ddx, oy_c + ddy
+            if 0 <= nx < w and 0 <= ny < h:
+                nidx = ny * w + nx
+                if new_region[nidx] != REGION_WATER:
+                    new_food[nidx] = min(new_caps[nidx], max(new_food[nidx], old_food[idx]))
+                    if idx in old_carrion:
+                        new_carrion[nidx] = min(45.0, new_carrion.get(nidx, 0.0) + old_carrion[idx])
+
+        # Seed nascent plankton in newly opened ocean straits and sparse scrub on newly uplifted land
+        for idx in range(area):
+            if new_region[idx] == REGION_WATER:
+                if self.marine and old_region[idx] != REGION_WATER and new_food[idx] == 0:
+                    new_food[idx] = max(1, int(self.marine_caps[idx] * 0.55))
+            else:
+                if old_region[idx] == REGION_WATER and new_food[idx] == 0:
+                    new_food[idx] = max(1, int(new_caps[idx] * 0.35))
+
+        self.food = new_food
+        self.carrion = new_carrion
+
+        # Relocate every living creature cleanly (land rides plates/islands, sea yields to coast,
+        # amphibians hug shifting shorelines — 100% habitat invariant guaranteed!)
+        for c in self.creatures:
+            if not c.alive:
+                continue
+            old_idx = c.y * w + c.x
+            if c.domain != "marine":
+                if (c.x, c.y) in calved_lookup:
+                    ddx, ddy = calved_lookup[(c.x, c.y)]
+                else:
+                    own = old_owner[old_idx]
+                    ddx, ddy = owner_delta.get(own, (0, 0)) if own != 0 else (0, 0)
+                nx = max(0, min(w - 1, c.x + ddx))
+                ny = max(0, min(h - 1, c.y + ddy))
+                if not self._is_walkable(nx, ny, c.aquatic):
+                    nx, ny = self._find_nearest_walkable(nx, ny, c.aquatic, prefer_continent=c.continent)
+                c.x, c.y = nx, ny
+                reg_here = self.region[ny * w + nx]
+                if reg_here in CONTINENT_IDS and c.continent == 0:
+                    c.continent = reg_here
+            else:
+                if not self._is_walkable(c.x, c.y, c.aquatic):
+                    c.x, c.y = self._find_nearest_walkable(c.x, c.y, c.aquatic)
+
+    def _step_tectonics(self, report: EpochReport | None = None) -> None:
+        """Advance continental plates by one Wilson-cycle geological pulse."""
+        if not self.tectonics or self.tectonics_state is None or self.plate_templates is None:
+            return
+        st = self.tectonics_state
+        tpl = self.plate_templates
+        dt = float(st.tectonic_interval)
+        st.pulses += 1
+
+        elapsed = max(0, self.tick - st.origin_tick)
+        wilson = math.sin(2.0 * math.pi * elapsed / WILSON_PERIOD)
+        mid_x = 0.5 * (self.width - 1)
+        mid_y = 0.5 * (self.height - 1)
+        v_target = BASE_PLATE_SPEED * max(0.1, st.drift_rate)
+        v_max = MAX_PLATE_SPEED * max(0.25, st.drift_rate)
+
+        old_plate_offsets = {cid: (st.plates[cid].ix, st.plates[cid].iy) for cid in CONTINENT_IDS}
+        old_isl_offsets = [(isl.ix, isl.iy) for isl in st.calved_islands]
+
+        # Compute live plate centroids for inter-plate orogenic resistance
+        centroids: dict[int, tuple[float, float]] = {}
+        radii: dict[int, float] = {}
+        for cid in CONTINENT_IDS:
+            bcx, bcy = tpl["plate_centroids"][cid]
+            p = st.plates[cid]
+            centroids[cid] = (bcx + p.ox, bcy + p.oy)
+            x0, x1, y0, y1 = tpl["plate_bounds"][cid]
+            radii[cid] = 0.36 * math.hypot(x1 - x0, y1 - y0)
+
+        for cid in CONTINENT_IDS:
+            p = st.plates[cid]
+            cx, cy = centroids[cid]
+            rx = cx - mid_x
+            ry = cy - mid_y
+            rmag = max(1e-6, math.hypot(rx, ry))
+            urx, ury = rx / rmag, ry / rmag
+
+            # Wilson-cycle convection: gentle divergence/swirl when wilson > 0, convergence when wilson < 0
+            accel_scale = v_target * 0.09
+            if wilson >= 0.0:
+                # Outward + slight rotational shear
+                ax_f = (0.55 * urx - 0.45 * ury) * accel_scale * (0.35 + 0.65 * wilson)
+                ay_f = (0.55 * ury + 0.45 * urx) * accel_scale * (0.35 + 0.65 * wilson)
+            else:
+                # Convergent supercontinent pull toward the central basin
+                pull = -wilson
+                ax_f = -urx * accel_scale * (0.45 + 0.75 * pull)
+                ay_f = -ury * accel_scale * (0.45 + 0.75 * pull)
+
+            # Deep-overlap orogenic resistance keeps colliding plates welded along a ridge
+            # instead of sliding straight through each other.
+            for other_cid in CONTINENT_IDS:
+                if other_cid == cid:
+                    continue
+                ocx, ocy = centroids[other_cid]
+                dx_c = cx - ocx
+                dy_c = cy - ocy
+                dist_c = max(1e-6, math.hypot(dx_c, dy_c))
+                min_core = 0.68 * (radii[cid] + radii[other_cid])
+                if dist_c < min_core:
+                    push = (min_core - dist_c) / max(1.0, min_core)
+                    ax_f += (dx_c / dist_c) * v_target * 0.55 * push
+                    ay_f += (dy_c / dist_c) * v_target * 0.55 * push
+
+            p.vx += ax_f
+            p.vy += ay_f
+
+            # Soft basin-margin cushion & velocity reflection
+            min_ox, max_ox, min_oy, max_oy = self._plate_allowed_offsets(cid)
+            margin = 2.0
+            if p.ox < min_ox + margin and p.vx < 0:
+                p.vx += v_target * 0.35
+            elif p.ox > max_ox - margin and p.vx > 0:
+                p.vx -= v_target * 0.35
+            if p.oy < min_oy + margin and p.vy < 0:
+                p.vy += v_target * 0.35
+            elif p.oy > max_oy - margin and p.vy > 0:
+                p.vy -= v_target * 0.35
+
+            spd = math.hypot(p.vx, p.vy)
+            if spd > v_max:
+                s = v_max / spd
+                p.vx *= s
+                p.vy *= s
+            elif spd < 0.45 * v_target and spd > 1e-9:
+                s = (0.45 * v_target) / spd
+                p.vx *= s
+                p.vy *= s
+
+            old_ox, old_oy = p.ox, p.oy
+            p.ox += p.vx * dt
+            p.oy += p.vy * dt
+            if p.ox < min_ox:
+                p.ox = min_ox
+                p.vx = abs(p.vx) * 0.85
+            elif p.ox > max_ox:
+                p.ox = max_ox
+                p.vx = -abs(p.vx) * 0.85
+            if p.oy < min_oy:
+                p.oy = min_oy
+                p.vy = abs(p.vy) * 0.85
+            elif p.oy > max_oy:
+                p.oy = max_oy
+                p.vy = -abs(p.vy) * 0.85
+            p.total_drift += math.hypot(p.ox - old_ox, p.oy - old_oy)
+            p.ix = int(round(p.ox))
+            p.iy = int(round(p.oy))
+
+        # Advance any detached calved micro-islands
+        for isl in st.calved_islands:
+            xs = [pt[0] for pt in isl.tiles]
+            ys = [pt[1] for pt in isl.tiles]
+            min_ox_i = float(1 - min(xs))
+            max_ox_i = float((self.width - 2) - max(xs))
+            min_oy_i = float(1 - min(ys))
+            max_oy_i = float((self.height - 2) - max(ys))
+            isl.ox += isl.vx * dt
+            isl.oy += isl.vy * dt
+            if isl.ox < min_ox_i:
+                isl.ox = min_ox_i
+                isl.vx = abs(isl.vx) * 0.8
+            elif isl.ox > max_ox_i:
+                isl.ox = max_ox_i
+                isl.vx = -abs(isl.vx) * 0.8
+            if isl.oy < min_oy_i:
+                isl.oy = min_oy_i
+                isl.vy = abs(isl.vy) * 0.8
+            elif isl.oy > max_oy_i:
+                isl.oy = max_oy_i
+                isl.vy = -abs(isl.vy) * 0.8
+            isl.ix = int(round(isl.ox))
+            isl.iy = int(round(isl.oy))
+
+        shifts = sum(
+            1 for cid in CONTINENT_IDS
+            if (st.plates[cid].ix, st.plates[cid].iy) != old_plate_offsets[cid]
+        ) + sum(
+            1 for k, isl in enumerate(st.calved_islands)
+            if (isl.ix, isl.iy) != old_isl_offsets[k]
+        )
+
+        if shifts == 0:
+            return
+
+        if report is not None:
+            report.tectonic_shifts += shifts
+
+        # Check peninsula calving once a plate has drifted significantly
+        calve_thresh = max(1.5, min(3.0, self.width * 0.016))
+        just_calved_map: dict[tuple[int, int], tuple[int, int]] = {}
+        for cid in CONTINENT_IDS:
+            p = st.plates[cid]
+            if not p.calved and p.total_drift >= calve_thresh:
+                res = self._try_calve_island(
+                    cid, old_plate_offsets[cid][0], old_plate_offsets[cid][1], report=report
+                )
+                if res is not None:
+                    _, cmap = res
+                    just_calved_map.update(cmap)
+
+        self._rebuild_tectonic_map(
+            translate_world=True,
+            old_plate_offsets=old_plate_offsets,
+            old_isl_offsets=old_isl_offsets,
+            just_calved_map=just_calved_map,
+            report=report,
+        )
 
     def _alloc_creature_id(self) -> int:
         cid = self.next_creature_id
@@ -1735,6 +2919,12 @@ class TerrariumWorld:
             snap["amphibian"] = mg["amphibian"]
             snap["kelp"] = round(self.mean_kelp(), 2)
             snap["h_marine"] = round(self.marine_diversity(), 3)
+        if self.tectonics and self.tectonics_state is not None:
+            ts = self.tectonics_state
+            snap["drift"] = round(ts.total_drift_distance(), 2)
+            snap["bridges"] = ts.intact_bridge_count()
+            snap["islands"] = len(ts.calved_islands)
+            snap["collisions"] = len(ts.active_collisions)
 
         if self.history and self.history[-1]["t"] == self.tick:
             self.history[-1] = snap
@@ -1825,7 +3015,7 @@ class TerrariumWorld:
         else:
             # Precompute per-biome seasonal multipliers once per tick.
             season_by_reg: dict[int, tuple[float, float]] = {}
-            for reg_id in (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE):
+            for reg_id in (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE, REGION_OROGEN):
                 prof = BIOME_PROFILES[reg_id]
                 _, r_mult, l_bias = season_info(
                     self.tick,
@@ -2338,6 +3528,12 @@ class TerrariumWorld:
     ) -> None:
         """Advance the terrarium by exactly one simulation tick."""
         self.tick += 1
+        if (
+            self.tectonics
+            and self.tectonics_state is not None
+            and self.tick % self.tectonics_state.tectonic_interval == 0
+        ):
+            self._step_tectonics(report=report)
         self._regrow_flora()
         if self.marine:
             self._regrow_marine_flora()
@@ -2418,7 +3614,8 @@ class TerrariumWorld:
                     step_norm = math.hypot(ddx, ddy)
                     for _ in range(planned_steps):
                         prev_idx = c.y * w + c.x
-                        prev_was_water = is_arch and region[prev_idx] == REGION_WATER
+                        prev_reg = region[prev_idx]
+                        prev_was_water = is_arch and prev_reg == REGION_WATER
                         nxt = self._step_coord(c.x, c.y, ddx, ddy, aq)
                         if nxt is None:
                             break
@@ -2429,7 +3626,7 @@ class TerrariumWorld:
                         tile_counts[(c.x, c.y)] += 1
                         steps_taken += 1
 
-                        # Check for continental migration (via isthmus OR amphibious swim!).
+                        # Check for continental migration (via isthmus, suture ridge, OR amphibious swim!).
                         if is_arch and c_dom != "marine":
                             nreg = region[c.y * w + c.x]
                             if nreg in CONTINENT_IDS:
@@ -2445,12 +3642,13 @@ class TerrariumWorld:
                                         self.total_amphibious_crossings += 1
                                         if report is not None:
                                             report.amphibious_crossings += 1
+                                    via_orogen = prev_reg == REGION_OROGEN
                                     rec = self.clades.get(c.clade_id)
                                     first_arrival = False
                                     if rec is not None and nreg not in rec.visited_continents:
                                         rec.visited_continents.append(nreg)
                                         first_arrival = True
-                                    if first_arrival or prev_was_water or self.total_crossings <= 6:
+                                    if first_arrival or prev_was_water or (via_orogen and self.total_crossings <= 12) or self.total_crossings <= 6:
                                         evt = {
                                             "type": "migration",
                                             "tick": self.tick,
@@ -2460,6 +3658,7 @@ class TerrariumWorld:
                                             "to": nreg,
                                             "first": first_arrival,
                                             "amphibious": prev_was_water,
+                                            "interchange": via_orogen,
                                         }
                                         self._log_event(evt)
                                         if report is not None:
@@ -2831,6 +4030,9 @@ class TerrariumWorld:
             d["marine_max_pop"] = self.marine_max_pop
             d["total_amphibious_crossings"] = self.total_amphibious_crossings
             d["marine_spore_bank"] = self.marine_spore_bank
+        if self.tectonics and self.tectonics_state is not None:
+            d["tectonics"] = True
+            d["tectonics_state"] = self.tectonics_state.to_dict()
         return d
 
     @classmethod
@@ -2838,6 +4040,9 @@ class TerrariumWorld:
         topology = str(data.get("topology", "toroid"))
         marine = bool(data.get("marine", False))
         marine_max_pop = data.get("marine_max_pop")
+        tectonics = bool(data.get("tectonics", False))
+        raw_tect = data.get("tectonics_state")
+        tectonics_state = TectonicState.from_dict(raw_tect) if (tectonics and raw_tect) else None
         world = cls(
             name=str(data["name"]),
             seed=int(data["seed"]),
@@ -2847,6 +4052,8 @@ class TerrariumWorld:
             topology=topology,
             marine=marine,
             marine_max_pop=int(marine_max_pop) if marine_max_pop is not None else None,
+            tectonics=tectonics,
+            tectonics_state=tectonics_state,
         )
         world.tick = int(data["tick"])
         world.epoch = int(data.get("epoch", 0))
@@ -2907,6 +4114,7 @@ def render_braille_grid(
     shelf_cell = [[False] * cols for _ in range(rows)]
     land_mask = [[0] * cols for _ in range(rows)]
     bridge_mask = [[0] * cols for _ in range(rows)]
+    orogen_mask = [[0] * cols for _ in range(rows)]
 
     prio_map = {g: i for i, g in enumerate(GUILD_PRIORITY)}
 
@@ -2952,6 +4160,9 @@ def render_braille_grid(
                 continue
             if reg == REGION_BRIDGE:
                 bridge_mask[cy][cx] |= bit
+            elif reg == REGION_OROGEN:
+                orogen_mask[cy][cx] |= bit
+                land_mask[cy][cx] |= bit
             else:
                 land_mask[cy][cx] |= bit
 
@@ -2978,6 +4189,10 @@ def render_braille_grid(
                 guild = GUILD_PRIORITY[creature_prio[cy][cx]]
                 ch = ASCII_GUILD_GLYPHS[guild] if ascii_mode else chr(BRAILLE_BASE | cmask)
                 color = GUILD_COLORS[guild] if use_color else ""
+            elif is_arch and orogen_mask[cy][cx]:
+                omask = orogen_mask[cy][cx]
+                ch = "M" if ascii_mode else chr(BRAILLE_BASE | omask)
+                color = ANSI_OROGEN if use_color else ""
             elif is_arch and bridge_mask[cy][cx]:
                 bmask = bridge_mask[cy][cx]
                 ch = "=" if ascii_mode else chr(BRAILLE_BASE | bmask)
@@ -3030,8 +4245,8 @@ def render_heatmap_grid(
     use_color: bool = True,
     ascii_mode: bool = False,
 ) -> list[str]:
-    """Render a 2x4-averaged flora, fertility, biome, or ocean-currents heatmap with creatures."""
-    if mode not in ("flora", "fertility", "biome", "currents"):
+    """Render a 2x4-averaged flora, fertility, biome, ocean-currents, or plate-tectonics heatmap."""
+    if mode not in ("flora", "fertility", "biome", "currents", "tectonics"):
         raise ValueError(f"Unsupported heatmap mode: {mode!r}")
 
     cols = (world.width + 1) // 2
@@ -3049,18 +4264,32 @@ def render_heatmap_grid(
     shelf_cnt = [[0] * cols for _ in range(rows)]
     land_cnt = [[0] * cols for _ in range(rows)]
     has_bridge = [[False] * cols for _ in range(rows)]
+    has_orogen = [[False] * cols for _ in range(rows)]
     reg_votes: list[list[Counter[int]]] = [[Counter() for _ in range(cols)] for _ in range(rows)]
 
+    # Precompute plate velocity arrows near each plate's centroid for --heatmap tectonics
+    plate_arrow_cells: dict[tuple[int, int], tuple[str, str]] = {}
+    if mode == "tectonics" and is_arch and world.tectonics and world.tectonics_state is not None and world.plate_templates is not None:
+        arrows = CURRENT_ARROWS_ASCII if ascii_mode else CURRENT_ARROWS_UNICODE
+        for cid in CONTINENT_IDS:
+            p = world.tectonics_state.plates[cid]
+            bcx, bcy = world.plate_templates["plate_centroids"][cid]
+            ax_cell = max(0, min(cols - 1, int(round(bcx + p.ox)) // 2))
+            ay_cell = max(0, min(rows - 1, int(round(bcy + p.oy)) // 4))
+            _, akey = vector_compass(p.vx, p.vy)
+            plate_arrow_cells[(ax_cell, ay_cell)] = (arrows[akey], ANSI_BOLD)
+
     prio_map = {g: i for i, g in enumerate(GUILD_PRIORITY)}
-    for c in world.creatures:
-        if not c.alive:
-            continue
-        cx = c.x // 2
-        cy = c.y // 4
-        if 0 <= cx < cols and 0 <= cy < rows:
-            p = prio_map[c.guild]
-            if p < creature_prio[cy][cx]:
-                creature_prio[cy][cx] = p
+    if mode != "tectonics":
+        for c in world.creatures:
+            if not c.alive:
+                continue
+            cx = c.x // 2
+            cy = c.y // 4
+            if 0 <= cx < cols and 0 <= cy < rows:
+                p = prio_map[c.guild]
+                if p < creature_prio[cy][cx]:
+                    creature_prio[cy][cx] = p
 
     w = world.width
     is_flora = mode == "flora"
@@ -3079,6 +4308,8 @@ def render_heatmap_grid(
             reg = region[idx] if is_arch else REGION_VERDANT
             if reg == REGION_BRIDGE:
                 has_bridge[cy][cx] = True
+            elif reg == REGION_OROGEN:
+                has_orogen[cy][cx] = True
             if reg != REGION_WATER:
                 land_cnt[cy][cx] += 1
                 reg_votes[cy][cx][reg] += 1
@@ -3110,12 +4341,37 @@ def render_heatmap_grid(
         active_color = ""
         for cx in range(cols):
             prio = creature_prio[cy][cx]
-            if prio < 99:
+            if mode == "tectonics":
+                if (cx, cy) in plate_arrow_cells:
+                    ch, color = plate_arrow_cells[(cx, cy)]
+                    if not use_color:
+                        color = ""
+                elif has_orogen[cy][cx]:
+                    ch = biome_chars[REGION_OROGEN]
+                    color = HEATMAP_BIOME_COLORS[REGION_OROGEN] if use_color else ""
+                elif has_bridge[cy][cx]:
+                    ch = biome_chars[REGION_BRIDGE]
+                    color = HEATMAP_BIOME_COLORS[REGION_BRIDGE] if use_color else ""
+                elif land_cnt[cy][cx] > 0:
+                    dom_reg = reg_votes[cy][cx].most_common(1)[0][0]
+                    ch = biome_chars[dom_reg]
+                    color = HEATMAP_BIOME_COLORS[dom_reg] if use_color else ""
+                else:
+                    if shelf_cnt[cy][cx] > 0:
+                        ch = "~" if ascii_mode else "≈"
+                        color = ANSI_SHELF if use_color else ""
+                    else:
+                        ch = biome_chars[REGION_WATER]
+                        color = HEATMAP_BIOME_COLORS[REGION_WATER] if use_color else ""
+            elif prio < 99:
                 guild = GUILD_PRIORITY[prio]
                 ch = ASCII_GUILD_GLYPHS[guild] if ascii_mode else HEATMAP_GUILD_GLYPHS[guild]
                 color = HEATMAP_GUILD_COLORS[guild] if use_color else ""
             elif mode == "currents":
-                if has_bridge[cy][cx]:
+                if has_orogen[cy][cx]:
+                    ch = biome_chars[REGION_OROGEN]
+                    color = HEATMAP_BIOME_COLORS[REGION_OROGEN] if use_color else ""
+                elif has_bridge[cy][cx]:
                     ch = "=" if ascii_mode else "═"
                     color = ANSI_BRIDGE if use_color else ""
                 elif land_cnt[cy][cx] > 0:
@@ -3135,7 +4391,11 @@ def render_heatmap_grid(
                     ch = arrows[key]
                     color = (ANSI_SHELF if shelf_cnt[cy][cx] > 0 else ANSI_WATER) if use_color else ""
             elif mode == "biome":
-                if has_bridge[cy][cx]:
+                if has_orogen[cy][cx]:
+                    dom_reg = REGION_OROGEN
+                    ch = biome_chars[dom_reg]
+                    color = HEATMAP_BIOME_COLORS[dom_reg] if use_color else ""
+                elif has_bridge[cy][cx]:
                     dom_reg = REGION_BRIDGE
                     ch = biome_chars[dom_reg]
                     color = HEATMAP_BIOME_COLORS[dom_reg] if use_color else ""
@@ -3216,7 +4476,12 @@ def render_view(
 
     mode_tag = f"  [heatmap:{heatmap}]" if heatmap else ""
     if world.topology == "archipelago":
-        topo_tag = "archipelago+marine" if world.marine else "archipelago"
+        topo_bits = ["archipelago"]
+        if world.marine:
+            topo_bits.append("marine")
+        if world.tectonics:
+            topo_bits.append("tectonics")
+        topo_tag = "+".join(topo_bits)
     else:
         topo_tag = "toroid"
 
@@ -3259,14 +4524,17 @@ def render_view(
         color = HEATMAP_GUILD_COLORS[g] if heatmap else GUILD_COLORS[g]
         dot = style(sym, color)
         legend_parts.append(f"{dot} {GUILD_LABELS[g]}:{guilds[g]}")
-    if heatmap in ("biome", "currents"):
+    if heatmap in ("biome", "currents", "tectonics"):
         bchars = HEATMAP_BIOME_CHARS_ASCII if ascii_mode else HEATMAP_BIOME_CHARS_UNICODE
-        for rid in (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE):
+        rids = (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE, REGION_OROGEN)
+        for rid in rids:
             legend_parts.append(
                 f"{style(bchars[rid], HEATMAP_BIOME_COLORS[rid])}{BIOME_PROFILES[rid]['short']}"
             )
         if heatmap == "currents":
             legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_SHELF)}Currents")
+        elif heatmap == "tectonics":
+            legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_BOLD)}Drift")
         elif world.marine:
             legend_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_SHELF)}Shelf")
     elif heatmap:
@@ -3301,6 +4569,23 @@ def render_view(
             )
         beta = world.continental_beta_diversity()
         out.append("Continents  " + "  ".join(c_bits) + f"  | xings:{world.total_crossings}  β:{beta:.2f}")
+
+    # Tectonics compact strip when plate tectonics is active
+    if world.tectonics and world.tectonics_state is not None:
+        ts = world.tectonics_state
+        p_bits = []
+        for cid in CONTINENT_IDS:
+            p = ts.plates[cid]
+            comp, _ = vector_compass(p.vx, p.vy)
+            short = BIOME_PROFILES[cid]["short"][:3]
+            p_bits.append(f"{short}({p.ix:+d},{p.iy:+d}){comp}")
+        out.append(
+            f"Tectonics  drift:{ts.total_drift_distance():.1f}t  "
+            f"bridges:{ts.intact_bridge_count()}/{len(BRIDGE_PAIRS)}  "
+            f"isles:{len(ts.calved_islands)}  "
+            f"collisions:{len(ts.active_collisions)}  "
+            f"[{' '.join(p_bits)}]"
+        )
 
     # Mean trait summary
     trait_line = (
@@ -3570,6 +4855,36 @@ def compose_dispatch(world: TerrariumWorld, report: EpochReport) -> str:
             )
             notes.append(f"Evolutionary habitat transition observed: {hs_text}!")
 
+    if world.tectonics and world.tectonics_state is not None:
+        ts = world.tectonics_state
+        t_bits: list[str] = []
+        if report.tectonic_rifts:
+            r_names = ", ".join(f"**{r['name']}** (@ t={r['tick']})" for r in report.tectonic_rifts)
+            t_bits.append(f"tectonic rifting snapped {r_names} into an open ocean strait")
+        if report.tectonic_bridges:
+            b_names = ", ".join(f"**{b['name']}** (@ t={b['tick']})" for b in report.tectonic_bridges)
+            t_bits.append(f"shallow shoals uplifted to reform {b_names}")
+        if report.tectonic_calvings:
+            c_names = ", ".join(
+                f"`{cv['island']}` ({cv['tiles']} tiles off {BIOME_PROFILES[cv['parent']]['short']} @ t={cv['tick']})"
+                for cv in report.tectonic_calvings
+            )
+            t_bits.append(f"peninsula calving birthed isolated micro-island {c_names}")
+        if report.tectonic_collisions:
+            col_names = ", ".join(
+                f"**{BIOME_PROFILES[co['pair'][0]]['name']} × {BIOME_PROFILES[co['pair'][1]]['name']}** (@ t={co['tick']})"
+                for co in report.tectonic_collisions
+            )
+            t_bits.append(f"**continental collision** uplifted a suture mountain ridge joining {col_names} (Great Interchange!)")
+        if t_bits:
+            notes.append("Plate tectonics reshaped the map: " + "; ".join(t_bits) + ".")
+        elif report.tectonic_shifts > 0:
+            notes.append(
+                f"Slow continental drift shifted plates by {report.tectonic_shifts} grid step(s) "
+                f"(cumulative drift `{ts.total_drift_distance():.1f}` tiles, "
+                f"{ts.intact_bridge_count()}/{len(BRIDGE_PAIRS)} bridges intact)."
+            )
+
     if report.speciations:
         sample_sp = report.speciations[:3]
         sp_text = ", ".join(
@@ -3636,6 +4951,18 @@ def compose_dispatch(world: TerrariumWorld, report: EpochReport) -> str:
             f"(shelf `{world.mean_shelf_kelp():.1f}`, pelagic `{world.mean_pelagic_plankton():.1f}`, "
             f"mean sea sz `{mt['size']:.2f}`)"
         )
+    if world.tectonics and world.tectonics_state is not None:
+        ts = world.tectonics_state
+        plate_str = ", ".join(
+            f"{BIOME_PROFILES[cid]['short']} `({ts.plates[cid].ix:+d},{ts.plates[cid].iy:+d})`"
+            for cid in CONTINENT_IDS
+        )
+        lines.append(
+            f"- **Plate Tectonics:** cumulative drift `{ts.total_drift_distance():.1f}` tiles | "
+            f"bridges `{ts.intact_bridge_count()}/{len(BRIDGE_PAIRS)}` | "
+            f"calved islands `{len(ts.calved_islands)}` | "
+            f"active collisions `{len(ts.active_collisions)}` ({plate_str})"
+        )
 
     lines.extend([
         "",
@@ -3654,11 +4981,12 @@ def init_journal(path: Path, world: TerrariumWorld) -> None:
     season, _, _ = season_info(world.tick)
     guilds = world.guild_counts()
     if world.topology == "archipelago":
-        topo_desc = (
-            "4-continent archipelago with thin isthmuses, distinct biome physics & living marine seas"
-            if world.marine
-            else "4-continent archipelago with thin isthmuses & distinct biome physics"
-        )
+        features = ["thin isthmuses", "distinct biome physics"]
+        if world.marine:
+            features.append("living marine seas")
+        if world.tectonics:
+            features.append("active plate tectonics")
+        topo_desc = "4-continent archipelago with " + ", ".join(features[:-1]) + " & " + features[-1]
     else:
         topo_desc = "toroidal grid"
     marine_line = ""
@@ -3712,18 +5040,75 @@ def cmd_init(args: argparse.Namespace) -> int:
         marine=(False if args.no_marine else None),
         marine_pop=args.marine_pop,
         marine_max_pop=args.marine_max_pop,
+        tectonics=(False if args.no_tectonics else None),
+        drift_rate=args.drift_rate,
     )
     world.save(world_path)
     if not args.no_journal:
         init_journal(Path(args.journal), world)
 
     use_color = supports_color(args.no_color, args.force_color)
-    topo_desc = f"{world.topology}+marine" if world.marine else world.topology
+    topo_bits = [world.topology]
+    if world.marine:
+        topo_bits.append("marine")
+    if world.tectonics:
+        topo_bits.append("tectonics")
+    topo_desc = "+".join(topo_bits)
     print(
         f"Initialized terrarium '{world.name}' ({topo_desc}, "
         f"{world.width}x{world.height}, seed={world.seed}) -> {world_path}"
     )
     print(render_view(world, use_color=use_color, ascii_mode=args.ascii))
+    return 0
+
+
+def cmd_enable_tectonics(args: argparse.Namespace) -> int:
+    world_path = Path(args.world)
+    if not world_path.exists():
+        print(f"Error: {world_path} not found. Run `terrarium.py init` first.", file=sys.stderr)
+        return 1
+    if args.drift_rate <= 0.0:
+        print("Error: --drift-rate must be positive.", file=sys.stderr)
+        return 1
+    world = TerrariumWorld.load(world_path)
+    if world.topology != "archipelago":
+        print("Error: enable-tectonics requires an 'archipelago' world.", file=sys.stderr)
+        return 1
+    if world.tectonics and not args.force:
+        print(
+            f"Error: {world_path} already has active plate tectonics (use --force to reset drift vectors).",
+            file=sys.stderr,
+        )
+        return 1
+
+    ts = world.enable_tectonics(
+        drift_rate=args.drift_rate,
+        tectonic_interval=args.interval,
+        record_event=True,
+    )
+    world.save(world_path)
+
+    if not args.no_journal:
+        p_desc = ", ".join(
+            f"{BIOME_PROFILES[cid]['short']} ({vector_compass(ts.plates[cid].vx, ts.plates[cid].vy)[0]})"
+            for cid in CONTINENT_IDS
+        )
+        note = (
+            f"## Tectonic Awakening — Tick {world.tick}\n\n"
+            f"Deep mantle convection awakened beneath the four continental plates "
+            f"(drift rate `{ts.drift_rate:.2f}x`, pulse every `{ts.tectonic_interval}` ticks; "
+            f"initial plate headings: {p_desc}). Over coming epochs, land bridges may stretch and "
+            f"rift into new marine straits, trailing peninsulas may calve isolated islands, and "
+            f"converging plates may eventually collide to uplift alpine suture ridges.\n\n"
+        )
+        append_journal(Path(args.journal), note, world)
+
+    use_color = supports_color(args.no_color, args.force_color)
+    print(
+        f"Enabled plate tectonics in '{world.name}' at tick {world.tick} "
+        f"(drift_rate={ts.drift_rate:.2f}x, interval={ts.tectonic_interval}) -> {world_path}"
+    )
+    print(render_view(world, use_color=use_color, ascii_mode=args.ascii, heatmap="tectonics"))
     return 0
 
 
@@ -3938,6 +5323,48 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                 f"  Marine Traits: diet={mt['diet']:.2f} speed={mt['speed']:.2f} "
                 f"size={mt['size']:.2f} sense={mt['sense']:.2f} social={mt['social']:.2f}"
             )
+    if world.tectonics and world.tectonics_state is not None:
+        ts = world.tectonics_state
+        print()
+        print("Plate Tectonics:")
+        print(
+            f"  Rate: {ts.drift_rate:.2f}x (pulse every {ts.tectonic_interval}t, {ts.pulses} pulses) | "
+            f"Total drift: {ts.total_drift_distance():.2f} tiles | "
+            f"Rifts: {ts.total_rifts} | Bridges formed: {ts.total_bridges_formed} | "
+            f"Collisions: {ts.total_collisions} | Calvings: {ts.total_calvings}"
+        )
+        for cid in CONTINENT_IDS:
+            p = ts.plates[cid]
+            comp, _ = vector_compass(p.vx, p.vy)
+            spd_ep = math.hypot(p.vx, p.vy) * DEFAULT_STEP_TICKS
+            calved_tag = " [calved]" if p.calved else ""
+            print(
+                f"  {BIOME_PROFILES[cid]['name']:<16} offset=({p.ix:+3d},{p.iy:+3d}) "
+                f"heading={comp:<2} ({spd_ep:.2f} t/epoch) drift={p.total_drift:.2f}t{calved_tag}"
+            )
+        b_states = []
+        for a, b, bname, _ in BRIDGE_PAIRS:
+            pk = f"{a}-{b}"
+            if [a, b] in ts.active_collisions:
+                st_lbl = "WELDED"
+            elif ts.bridge_intact.get(pk, False):
+                st_lbl = "intact"
+            else:
+                st_lbl = "RIFTED"
+            b_states.append(f"{bname}:{st_lbl}")
+        print("  Isthmuses: " + " | ".join(b_states))
+        if ts.calved_islands:
+            isl_desc = ", ".join(
+                f"{isl.island_id}({len(isl.tiles)}t off {BIOME_PROFILES[isl.parent_plate]['short']}, off={isl.ix:+d},{isl.iy:+d})"
+                for isl in ts.calved_islands
+            )
+            print(f"  Calved Islands: {isl_desc}")
+        if ts.active_collisions:
+            col_desc = ", ".join(
+                f"{BIOME_PROFILES[p[0]]['short']}×{BIOME_PROFILES[p[1]]['short']}"
+                for p in ts.active_collisions
+            )
+            print(f"  Active Suture Collisions: {col_desc}")
     print()
 
     print("Trait Distribution (min / mean / max):")
@@ -4007,6 +5434,8 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                 badge = " [FIRST ARRIVAL]" if evt.get("first") else ""
                 if evt.get("amphibious"):
                     badge += " [SWAM]"
+                if evt.get("interchange"):
+                    badge += " [INTERCHANGE]"
                 print(f"  t={evt['tick']:<5} MIGRATION  {evt['clade']} ({evt['guild']}) {f_name} -> {t_name}{badge}")
             elif et == "habitat_shift":
                 print(
@@ -4017,6 +5446,23 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                 print(f"  t={evt['tick']:<5} SEA BLOOM  {evt['count']} marine & coastal pioneers awakened")
             elif et == "marine_reseed":
                 print(f"  t={evt['tick']:<5} SEA RESEED {evt['count']} benthic spores sprouted")
+            elif et == "tectonic_awakening":
+                print(f"  t={evt['tick']:<5} TECTONICS  Plate tectonics awakened (rate {evt.get('drift_rate', 1.0)}x)")
+            elif et == "tectonic_rift":
+                print(f"  t={evt['tick']:<5} RIFT       {evt['name']} snapped into open strait (gap {evt['gap']})")
+            elif et == "tectonic_bridge":
+                print(f"  t={evt['tick']:<5} BRIDGE     {evt['name']} shoal bridge uplifted (gap {evt['gap']})")
+            elif et == "tectonic_collision":
+                a_n = BIOME_PROFILES[evt["pair"][0]]["short"]
+                b_n = BIOME_PROFILES[evt["pair"][1]]["short"]
+                print(f"  t={evt['tick']:<5} COLLISION  {a_n} x {b_n} uplifted suture mountain ridge!")
+            elif et == "tectonic_separation":
+                a_n = BIOME_PROFILES[evt["pair"][0]]["short"]
+                b_n = BIOME_PROFILES[evt["pair"][1]]["short"]
+                print(f"  t={evt['tick']:<5} SEPARATION {a_n} and {b_n} rifted apart")
+            elif et == "tectonic_calving":
+                p_n = BIOME_PROFILES[evt["parent"]]["short"]
+                print(f"  t={evt['tick']:<5} CALVING    {evt['island']} ({evt['tiles']}t) detached from {p_n}")
             elif et == "reseed":
                 print(f"  t={evt['tick']:<5} RESEED     {evt['count']} dormant spores sprouted")
     return 0
@@ -4050,6 +5496,7 @@ def cmd_history(args: argparse.Namespace) -> int:
     rows = world.history[-args.tail :] if args.tail else world.history
     is_arch = world.topology == "archipelago"
     has_marine = world.marine
+    has_tect = world.tectonics
     cols: tuple[str, ...] = (
         "t", "pop", "grazer", "nomad", "omnivore", "hunter",
         "flora", "diet", "speed", "size", "h_guild",
@@ -4058,6 +5505,8 @@ def cmd_history(args: argparse.Namespace) -> int:
         cols = cols + ("c1", "c2", "c3", "c4", "crossings")
     if has_marine:
         cols = cols + ("marine_pop", "drifter", "swimmer", "benthic", "leviathan", "amphibian", "kelp", "h_marine")
+    if has_tect:
+        cols = cols + ("drift", "bridges", "islands", "collisions")
 
     if args.csv:
         print(",".join(cols))
@@ -4069,6 +5518,8 @@ def cmd_history(args: argparse.Namespace) -> int:
             hdr += f" {'Vrd':>4} {'Stp':>4} {'Hgh':>4} {'Bor':>4} {'xng':>4}"
         if has_marine:
             hdr += f" {'sea':>4} {'drf':>4} {'swm':>4} {'bnt':>4} {'lev':>4} {'amp':>4} {'kelp':>5} {'H_m':>5}"
+        if has_tect:
+            hdr += f" {'drft':>5} {'brg':>3} {'isl':>3} {'col':>3}"
         print(hdr)
         for snap in rows:
             line = (
@@ -4090,6 +5541,11 @@ def cmd_history(args: argparse.Namespace) -> int:
                     f"{snap.get('leviathan', 0):>4} {snap.get('amphibian', 0):>4} "
                     f"{snap.get('kelp', 0.0):>5.1f} {snap.get('h_marine', 0.0):>5.2f}"
                 )
+            if has_tect:
+                line += (
+                    f" {snap.get('drift', 0.0):>5.1f} {snap.get('bridges', 0):>3} "
+                    f"{snap.get('islands', 0):>3} {snap.get('collisions', 0):>3}"
+                )
             print(line)
     return 0
 
@@ -4101,7 +5557,7 @@ def cmd_history(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="terrarium.py",
-        description="Slow-motion wake-to-wake artificial life ecosystem (v3.0 Archipelago + Marine Ecosystem).",
+        description="Slow-motion wake-to-wake artificial life ecosystem (v4.0 Archipelago + Marine Seas + Plate Tectonics).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -4124,6 +5580,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--no-marine", action="store_true", help="Disable the marine ecosystem in archipelago mode.")
     p_init.add_argument("--marine-pop", type=int, default=None, help="Initial marine/coastal population.")
     p_init.add_argument("--marine-max-pop", type=int, default=None, help="Marine population cap.")
+    p_init.add_argument("--no-tectonics", action="store_true", help="Disable plate tectonics in archipelago mode.")
+    p_init.add_argument("--drift-rate", type=float, default=1.0, help="Continental plate drift speed multiplier (default: 1.0).")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing world file.")
     p_init.add_argument("--no-journal", action="store_true", help="Do not create journal.md.")
     p_init.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
@@ -4143,6 +5601,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_sea.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
     p_sea.add_argument("--ascii", action="store_true", help="Render plain ASCII instead of Braille.")
     p_sea.set_defaults(func=cmd_seed_marine)
+
+    # enable-tectonics
+    p_tec = sub.add_parser("enable-tectonics", help="Awaken Phase 3 plate tectonics in an existing archipelago world.")
+    p_tec.add_argument("--world", default="world.json", help="Path to world JSON file.")
+    p_tec.add_argument("--journal", default="journal.md", help="Path to field biologist journal.")
+    p_tec.add_argument("--drift-rate", type=float, default=1.0, help="Continental plate drift speed multiplier (default: 1.0).")
+    p_tec.add_argument("--interval", type=int, default=TECTONIC_INTERVAL, help="Ticks between tectonic pulses (default: 40).")
+    p_tec.add_argument("--force", action="store_true", help="Reset drift vectors even if tectonics is already active.")
+    p_tec.add_argument("--no-journal", action="store_true", help="Skip appending Tectonic Awakening entry to journal.md.")
+    p_tec.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
+    p_tec.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
+    p_tec.add_argument("--ascii", action="store_true", help="Render plain ASCII instead of Braille.")
+    p_tec.set_defaults(func=cmd_enable_tectonics)
 
     # step
     p_step = sub.add_parser("step", help="Advance the terrarium by N ticks and log a dispatch.")
@@ -4165,8 +5636,8 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="flora",
         default=None,
-        choices=("flora", "fertility", "biome", "currents"),
-        help="Render a shaded flora (default), fertility, biome, or ocean currents heatmap.",
+        choices=("flora", "fertility", "biome", "currents", "tectonics"),
+        help="Render a shaded flora (default), fertility, biome, ocean currents, or plate tectonics heatmap.",
     )
     p_view.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     p_view.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
@@ -4192,8 +5663,8 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="flora",
         default=None,
-        choices=("flora", "fertility", "biome", "currents"),
-        help="Render a shaded flora (default), fertility, biome, or ocean currents heatmap.",
+        choices=("flora", "fertility", "biome", "currents", "tectonics"),
+        help="Render a shaded flora (default), fertility, biome, ocean currents, or plate tectonics heatmap.",
     )
     p_watch.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     p_watch.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
