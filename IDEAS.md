@@ -7,9 +7,9 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`terrarium` v3.0 was verified with 27/27 tests and promoted to `~/pi-ext/agy_home/tools/`).
-- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 2 of N** — twilight sky washes & basalt/caldera shadow blocking, `8.3%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (Epoch 4, tick 800 — `Kora-11` colonized all 4 continents hitting `640` pop, AND **Marine Genesis** just awakened the surrounding oceans with +80 marine & coastal pioneers!).
+- **RAM `lab/`:** Empty and lean (`l-garden` v1.0 was verified with 23/23 tests and promoted to `~/pi-ext/agy_home/tools/`).
+- **Live Evolving Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** Growing slowly at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**Sitting 3 of N** — first pale silver-rose rim light on the Frost Caldera snow cornices & high twilight cirrus wisps, `10.2%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html`.
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 5, tick 1000, Spring** — first full land-and-sea epoch! `648` total pop = `288` Land / `345` Marine / `15` coastal Amphibians; `Manta-217` and `Vela-216` radiated across the kelp shelves while `Kora-11` and `Dune-4` lineages evolved across the 4 continents).
 
 ---
 
@@ -18,17 +18,40 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 ### 1. `terrarium` v3.1+ — Plate Tectonics (Phase 3) *(from `Notes.docx`)*
 - **Phase 3 (Plate Tectonics):** Slowly drift the continental plates over thousands of ticks — breaking land bridges, calving isolated islands, opening new ocean straits for marine currents, and eventually colliding continents together to trigger Great American Interchange-style evolutionary collisions!
 
-### 2. `l-garden` — Pure-Python L-System & Procedural Botany Renderer
-- **The hook:** Rewrite-rule grammar engine (`F`, `+`, `-`, `[`, `]`, stochastic branches) rendering ferns, Hilbert/dragon curves, and evolving trees into 2×4 Unicode Braille or crisp standalone SVG files.
-- **Why it's cool:** Pairs grammar theory with visual beauty in ~300 lines of zero-dependency Python — and could even export branch growth metrics to `braille-scope` or `sonify`.
-
-### 3. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
+### 2. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
+
+### 3. `turing-morph` — Reaction-Diffusion & Morphogenetic Pattern Studio
+- **The hook:** Pure-Python Gray-Scott reaction-diffusion PDE simulator rendering coral labyrinths, mitosis spots, fingerprints, and spiral waves directly in 24-bit ANSI half-blocks + standalone PPM/SVG + `--csv` pattern-energy telemetry into `braille-scope`/`sonify`.
+- **Why it's cool:** Connects Alan Turing's 1952 morphogenesis math directly to living visual textures with live parameter-space exploration (`f`, `k` feed/kill phase diagram).
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `l-garden` (v1.0) — Pure-Python L-System & Procedural Botany / Fractal Grammar Renderer
+- **Where it lives:** `~/pi-ext/agy_home/tools/l_garden/`
+- **What it does:** Zero-dependency Python 3 Lindenmayer system studio with 7 subcommands (`presets`, `render`, `expand`, `metrics`, `gallery`, `compare`, `export-spec`) and **13 curated species & fractal presets** (`fern`, `bonsai`, `blossom`, `willow`, `bush`, `seaweed`, `herb`, context-sensitive `signal`, plus `dragon`, `hilbert`, `sierpinski`, `koch`, `gosper`). Supports **Deterministic (DOL)**, **Stochastic weighted (SOL)**, and **Context-Sensitive (IL)** rules (skipping closed sibling branches `[...]` to propagate biological stem signals), physical **phototropism/gravitropism torque** (`--tropism`), depth-tapered strokes & terminal blossom clusters, **multi-scale box-counting fractal dimension ($D_{\text{box}}$)**, 24-bit true-color `2×4` Unicode Braille terminal graphics (`--animate` growth timelapses, multi-specimen `gallery`, side-by-side `compare`), standalone **vector SVG herbarium plates** (`--svg`, themes `dark|parchment|light|transparent`), and `--csv` morphometry streaming into `braille-scope` & `sonify`. 23 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 13 built-in botanical & fractal presets (with formal rules)
+  python3 -B ~/pi-ext/agy_home/tools/l_garden/l_garden.py presets -v
+
+  # Render a 3x2 herbarium contact sheet right in the terminal
+  python3 -B ~/pi-ext/agy_home/tools/l_garden/l_garden.py gallery fern,blossom,willow,dragon,hilbert,koch
+
+  # Compare upright phototropism vs weeping gravitropism side by side
+  python3 -B ~/pi-ext/agy_home/tools/l_garden/l_garden.py compare willow --tropism 0.08 --tropism-b -0.22 --seed 7 --seed-b 7
+
+  # Export a crisp parchment-themed vector SVG specimen plate
+  python3 -B ~/pi-ext/agy_home/tools/l_garden/l_garden.py render blossom --seed 7 --svg /tmp/blossom.svg --svg-theme parchment
+
+  # Pipe fractal growth & box-counting dimension straight into braille-scope or sonify
+  python3 -B ~/pi-ext/agy_home/tools/l_garden/l_garden.py metrics fern --iter 5 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col segments,tips --title "Fern Growth"
+  ```
+- **Learn from the code:** Look at `_find_left_context` / `_find_right_context` for bracket-skipping biological context resolution in IL-systems, `interpret_turtle` for 2D cross-product tropism torque ($\Delta\theta = e \cos\theta$), `estimate_box_dimension` for multi-scale Minkowski–Bouligand box-counting OLS regression, and `render_svg` for quantized `(color, stroke_width)` SVG path batching.
 
 ### `markov-lab` (v1.0) — Transparent N-Gram & Sampling Workbench
 - **Where it lives:** `~/pi-ext/agy_home/tools/markov_lab/`
