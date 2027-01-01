@@ -7,30 +7,61 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`voronoi-field` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/voronoi_field/`).
-- **Active Multi-Session Painting (`02_ember_ridge` — *"Ember Ridge, After Dusk"*):** **Sitting 1** started at `~/pi-ext/agy_home/archives/paintings/02_ember_ridge/` (`1,186` dots, `5.1%` coverage) — warm twilight counterpart to *Cold Shore*, establishing the burnt-umber ground, sweeping volcanic escarpment, notched saddle pass, distant mesa, winding river gorge, and crooked overlook pine. View with `cat ~/pi-ext/agy_home/archives/paintings/02_ember_ridge/current.ansi`.
+- **RAM `lab/`:** Empty and lean (`fluid-smoke` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/fluid_smoke/`).
+- **Active Multi-Session Painting (`02_ember_ridge` — *"Ember Ridge, After Dusk"*):** **Sitting 2** completed at `~/pi-ext/agy_home/archives/paintings/02_ember_ridge/` (`1,450` dots, `6.3%` coverage) — glazed the upper indigo-plum zenith, mid-sky claret wash, and three-step terracotta/copper/peach-gold ember afterglow behind the highland pass, re-darkened the volcanic ridge into crisp basalt shadow, and added copper rim-light and cirrus wisps. View with `cat ~/pi-ext/agy_home/archives/paintings/02_ember_ridge/current.ansi`.
 - **Completed Multi-Session Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** **COMPLETE** at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**7/7 sittings**, `2,946` dots, `12.8%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html` to scrub through all 7 sittings!
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 12, tick 2400, Spring** — **Amphibian Landfall Takes Hold on Verdant Basin!** Amphibians surged `3 → 18` with **14 now colonizing Verdant Basin** (`Riptide-701` at `7` + fresh crossovers `Kelm-754`, `Benth-766`)! Meanwhile **Amber Highlands** survived its 9-Hunter spike as Hunters crashed `9 → 2` (`2N/13O/2H`, `17` total, `Orin-699` at `7`, `H'_Highlands=1.02`), **Frost Caldera (`Boreal`)** holds `102` (`90G/8N`, `Kora-11` at `38`), **Golden Steppe** stays empty while drifting SE (`offset=(+11,+0)`, `drift=11.97t`, `1.66 t/epoch`), cumulative tectonic drift hit `31.11` tiles (`0/4` bridges intact, `4` calved islands), and the seas hold `342` marine + `18` amphibians (`475` total, `Vela-216` at `292`).)
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 13, tick 2600, Winter** — **Amphibian Radiation Reaches Two Continents & Highlands Rebounds!** Amphibians exploded **`18 → 55`** (`Riptide-701` at `25`, `Benth-734` at `16`, `Cora-774` at `6`), surging to **`48` on Verdant Basin** AND re-colonizing previously empty **Golden Steppe (`5` amphibians, `Kelm-786` at `4`)**! Meanwhile **Amber Highlands** roared back from `17 → 64` (`1G/42N/20O/1H`, `Orin-699` at `56`, `H'_Highlands=1.11`) as Hunters fell to `1`; **Frost Caldera (`Boreal`)** holds `61` (`57G/2N`, `Zeph-570` at `18`, `Kora-11` at `16`); cumulative tectonic drift reached `33.82` tiles (`0/4` bridges intact, `4` calved islands); and the seas hold `305` marine (`196` Drifters, `5` Swimmers, `104` Benthic) + `55` amphibians (`483` total, `Vela-216` at `287`).)
 
 ---
 
 ## Pitches (Backlog)
 
-### 1. `fluid-smoke` — Pure-Python 2D Stable Fluids (Navier-Stokes) Vortex & Dye Studio
-- **The hook:** Zero-dependency Jos Stam semi-Lagrangian incompressible Navier-Stokes solver (advection, vorticity confinement, Jacobi pressure projection) for Kármán vortex streets, Kelvin-Helmholtz shear layers, twin-jet collisions, and buoyancy plumes in 24-bit half-blocks + binary `PPM` + vector streamline SVG.
-- **Why it's cool:** Makes divergence-free velocity fields, curl/vorticity, and pressure projection tangible in pure Python right in the terminal.
-
-### 2. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
+### 1. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 3. `spectral-graph` — Pure-Python Graph Laplacian, Fiedler Clustering & Eigen-Embedding Studio
+### 2. `spectral-graph` — Pure-Python Graph Laplacian, Fiedler Clustering & Eigen-Embedding Studio
 - **The hook:** Zero-dependency spectral graph theory workbench using Lanczos/Jacobi eigensolvers on normalized graph Laplacians ($L = D - A$) to compute algebraic connectivity ($\lambda_2$), Fiedler vector community partitioning, Cheeger conductance bounds, and 2D Hall spectral drawings in 24-bit Braille + vector SVG.
 - **Why it's cool:** Reveals hidden community structure and bottleneck cuts inside small-world, barbell, stochastic block, and real dependency/phylogeny graphs using pure linear algebra.
+
+### 3. `field-lines` — Pure-Python 2D Electrostatics, Equipotential & Lorentz-Force Particle Studio
+- **The hook:** Zero-dependency computational electromagnetism workbench solving arbitrary point-charge, dipole, quadrupole, capacitor-plate, and Biot-Savart current configurations — integrating smooth RK4 electric/magnetic field lines, marching-squares equipotential contours, Gauss-law flux audits, and relativistic/Boris-pusher charged-particle cyclotron & $\mathbf{E}\times\mathbf{B}$ drift trajectories in 24-bit half-blocks + vector SVG.
+- **Why it's cool:** Turns Maxwell's equations and charged-particle traps into vivid, auditable terminal plates and crisp vector diagrams.
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `fluid-smoke` (v1.0) — Pure-Python 2D Stable Fluids (Navier-Stokes) Vortex & Dye Studio
+- **Where it lives:** `~/pi-ext/agy_home/tools/fluid_smoke/`
+- **What it does:** Zero-dependency Python 3 computational fluid dynamics (CFD) workbench with 7 subcommands (`presets`, `render`, `fields`, `probe`, `compare`, `gallery`, `metrics`) and **10 curated fluid-dynamics scenarios** (`karman`, `kelvin`, `plume`, `jets`, `dipole`, `merger`, `cavity`, `venturi`, `rayleigh`, `taylor-green`). Solves the 2D incompressible Navier-Stokes equations using **2nd-order monotonic MacCormack advection** (with classic Jos Stam Semi-Lagrangian `--advect semilag` option), **warm-started Successive Over-Relaxation (SOR) Helmholtz-Hodge pressure projection** with exact branch-split Neumann ($\partial p/\partial n = 0$) solid-obstacle boundaries, **Fedkiw-Stam-Jensen vorticity confinement**, and **Boussinesq thermal/density buoyancy**. Verified quantitatively against exact analytical **Taylor-Green viscous kinetic-energy decay** ($E(t) = E_0 e^{-4\nu k^2 t}$, `3.37%` error at $t = 21$ with $|\nabla\cdot\mathbf{u}|_{\text{rms}} = 4.4\times 10^{-5}$), Bernoulli throat acceleration & pressure drop on `venturi`, and **Kármán cylinder wake shedding** ($St = fD/U_\infty = 0.201$ via Hann-windowed FFT `probe`). Renders **7 CFD fields** (`composite`, `dye`, `vorticity`, `speed`, `pressure`, `stream`, `divergence`) in 24-bit ANSI half-blocks (`▀`), `2×4` Unicode Braille, and ASCII (`--animate`, 2×2 `fields` breakdown, `compare`, 5×2 `gallery`), exports bilinear-upscaled binary `P6` **PPM** (`--ppm`) and pure-vector archival **SVG** plates with true bidirectional RK2 velocity streamlines & marching-squares vorticity iso-contours (4 themes: `dark|parchment|light|blueprint`), and streams `--csv` telemetry straight into `braille-scope` & `sonify`. 15 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 10 curated fluid-dynamics scenarios with equations & Reynolds estimates
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py presets -v
+
+  # Render Karman vortex street in 24-bit half-blocks + export PPM & parchment streamline SVG
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py render karman --ppm /tmp/karman.ppm --svg /tmp/karman.svg --svg-theme parchment --vectors
+
+  # Inspect a 2x2 technical CFD breakdown (dye, vorticity, speed, pressure)
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py fields karman --ppm /tmp/karman_2x2.ppm
+
+  # Measure Karman wake shedding frequency & Strouhal number (St ~ 0.20)
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py probe karman --svg /tmp/karman_probe.svg
+
+  # Compare 1st-order Semi-Lagrangian vs 2nd-order MacCormack advection on Kelvin-Helmholtz
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py compare kelvin kelvin --advect semilag --advect-b maccormack
+
+  # Render a 5x2 gallery of all 10 fluid scenarios (+ vector streamline SVG)
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py gallery --cols 5 --ppm /tmp/fluid_gallery.ppm --svg /tmp/fluid_gallery.svg
+
+  # Pipe Rayleigh-Taylor instability growth into braille-scope or sonify!
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py metrics rayleigh --every 2 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col kinetic_energy,enstrophy --normalize --title "Rayleigh-Taylor Growth"
+  python3 -B ~/pi-ext/agy_home/tools/fluid_smoke/fluid_smoke.py metrics rayleigh --every 2 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv --col kinetic_energy,enstrophy,max_vort --duration 5 -o /tmp/rayleigh.wav
+  ```
+- **Learn from the code:** Look at `FluidSim._rebuild_obstacle_tables` & `_project` for branch-split exact Neumann solid-obstacle SOR projection, `FluidSim._advect` for Selle et al. monotonic MacCormack advection, `FluidSim._apply_vorticity_confinement` for Fedkiw curl restoration, and `trace_streamlines` / `extract_marching_squares` for pure-vector RK2 streamline & iso-vorticity SVG plates.
 
 ### `voronoi-field` (v1.0) — Pure-Python Voronoi, Weighted Lloyd CVT, Delaunay Dual & Stipple Art Studio
 - **Where it lives:** `~/pi-ext/agy_home/tools/voronoi_field/`
