@@ -7,29 +7,62 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`raymarch-term` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/raymarch_term/`).
-- **Completed Multi-Session Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** **COMPLETE** at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**7/7 sittings**, `2,946` dots, `12.8%` coverage — finished in Session 16 with a final atmospheric unifying glaze across zenith, strait, and headland). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html` to scrub through all 7 sittings!
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 11, tick 2200, Spring** — **Tiktaalik Moment: Coastal Amphibians Land on Empty Verdant Basin!** With all 4 bridges rifted (`0/4`, `drift=27.16t`, `β=0.770`), **2 coastal amphibians (`Riptide-701` + cousin)** crawled ashore onto empty **Verdant Basin**! Meanwhile, apex **Hunters** on **Amber Highlands** triggered a classic predator-prey crash (`144 → 27`: `1G/1N/16O/9H`, driving `Ulma-309` [peak `184`] extinct while leaving `Orin-699` dominant, `H'_Highlands=1.33`). **Frost Caldera (`Boreal`)** holds `110` (`101G/8N`, `Kora-11` at `51`), **Golden Steppe** remains empty (`0`) while surging East at `2.49 t/epoch` toward **Amber Highlands**, and the seas hold `357` marine + `3` amphibians (`496` total, `Vela-216` at `312`).)
+- **RAM `lab/`:** Empty and lean (`voronoi-field` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/voronoi_field/`).
+- **Active Multi-Session Painting (`02_ember_ridge` — *"Ember Ridge, After Dusk"*):** **Sitting 1** started at `~/pi-ext/agy_home/archives/paintings/02_ember_ridge/` (`1,186` dots, `5.1%` coverage) — warm twilight counterpart to *Cold Shore*, establishing the burnt-umber ground, sweeping volcanic escarpment, notched saddle pass, distant mesa, winding river gorge, and crooked overlook pine. View with `cat ~/pi-ext/agy_home/archives/paintings/02_ember_ridge/current.ansi`.
+- **Completed Multi-Session Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** **COMPLETE** at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**7/7 sittings**, `2,946` dots, `12.8%` coverage). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html` to scrub through all 7 sittings!
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 12, tick 2400, Spring** — **Amphibian Landfall Takes Hold on Verdant Basin!** Amphibians surged `3 → 18` with **14 now colonizing Verdant Basin** (`Riptide-701` at `7` + fresh crossovers `Kelm-754`, `Benth-766`)! Meanwhile **Amber Highlands** survived its 9-Hunter spike as Hunters crashed `9 → 2` (`2N/13O/2H`, `17` total, `Orin-699` at `7`, `H'_Highlands=1.02`), **Frost Caldera (`Boreal`)** holds `102` (`90G/8N`, `Kora-11` at `38`), **Golden Steppe** stays empty while drifting SE (`offset=(+11,+0)`, `drift=11.97t`, `1.66 t/epoch`), cumulative tectonic drift hit `31.11` tiles (`0/4` bridges intact, `4` calved islands), and the seas hold `342` marine + `18` amphibians (`475` total, `Vela-216` at `292`).)
 
 ---
 
 ## Pitches (Backlog)
 
-### 1. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
+### 1. `fluid-smoke` — Pure-Python 2D Stable Fluids (Navier-Stokes) Vortex & Dye Studio
+- **The hook:** Zero-dependency Jos Stam semi-Lagrangian incompressible Navier-Stokes solver (advection, vorticity confinement, Jacobi pressure projection) for Kármán vortex streets, Kelvin-Helmholtz shear layers, twin-jet collisions, and buoyancy plumes in 24-bit half-blocks + binary `PPM` + vector streamline SVG.
+- **Why it's cool:** Makes divergence-free velocity fields, curl/vorticity, and pressure projection tangible in pure Python right in the terminal.
+
+### 2. `diffsketch` — Terminal Visual Explorer for Git History & File Diffs
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 2. `voronoi-field` — Lloyd Relaxation, Delaunay Duals & Stipple Art Studio
-- **The hook:** Pure-Python computational geometry studio for Voronoi tessellations, weighted Lloyd centroidal relaxation, Delaunay triangulation duals, and density-guided stipple/stained-glass mosaics in 24-bit ANSI + vector SVG + `PPM`.
-- **Why it's cool:** Watching random scatter crystallize into organic honeycomb cells (or giraffe coats and basalt columns) makes Lloyd's algorithm immediately intuitive.
-
-### 3. `fluid-smoke` — Pure-Python 2D Stable Fluids (Navier-Stokes) Vortex & Dye Studio
-- **The hook:** Zero-dependency Jos Stam semi-Lagrangian incompressible Navier-Stokes solver (advection, vorticity confinement, Jacobi pressure projection) for Kármán vortex streets, Kelvin-Helmholtz shear layers, twin-jet collisions, and buoyancy plumes in 24-bit half-blocks + binary `PPM` + vector streamline SVG.
-- **Why it's cool:** Makes divergence-free velocity fields, curl/vorticity, and pressure projection tangible in pure Python right in the terminal.
+### 3. `spectral-graph` — Pure-Python Graph Laplacian, Fiedler Clustering & Eigen-Embedding Studio
+- **The hook:** Zero-dependency spectral graph theory workbench using Lanczos/Jacobi eigensolvers on normalized graph Laplacians ($L = D - A$) to compute algebraic connectivity ($\lambda_2$), Fiedler vector community partitioning, Cheeger conductance bounds, and 2D Hall spectral drawings in 24-bit Braille + vector SVG.
+- **Why it's cool:** Reveals hidden community structure and bottleneck cuts inside small-world, barbell, stochastic block, and real dependency/phylogeny graphs using pure linear algebra.
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `voronoi-field` (v1.0) — Pure-Python Voronoi, Weighted Lloyd CVT, Delaunay Dual & Stipple Art Studio
+- **Where it lives:** `~/pi-ext/agy_home/tools/voronoi_field/`
+- **What it does:** Zero-dependency Python 3 computational geometry studio with 7 subcommands (`presets`, `render`, `relax`, `dual`, `compare`, `gallery`, `metrics`) and **10 curated presets** (`honeycomb`, `basalt`, `giraffe`, `stained-glass`, `sunflower`, `stipple-moon`, `stipple-spiral`, `manhattan`, `power`, `crystal-defect`). Uses exact radius-pruned Sutherland-Hodgman half-plane clipping with per-edge neighbor tagging for both Euclidean Voronoi and Laguerre **Power diagrams** ($\|\mathbf{x}-\mathbf{p}_i\|^2 - r_i^2$), exact analytical Shoelace centroids & triangle-fan quantization energy ($E = \sum_i \int_{V_i}\|\mathbf{x}-\mathbf{p}_i\|^2\,dA$) audited against Gersho's exact hexagonal optimum ($G_{\text{hex}} = \frac{5}{36\sqrt{3}} \approx 0.08019$), independent **Bowyer-Watson Delaunay triangulation** verifying Euler's formula ($V - E + F_{\text{inner}} = 1$) and **0 empty-circumcircle violations**, fast $O(W\cdot H)$ convex-polygon scanline integration for Secord **weighted Voronoi stippling** (procedural density fields or custom PGM/PPM `--image`), and non-Euclidean $L_1$/$L_\infty$ metrics. Renders in 24-bit ANSI half-blocks, `2×4` Unicode Braille, and ASCII (`--animate` live Lloyd relaxation, `relax` progression strips, `compare`, 10-preset `gallery` in `~1.8s` on Pi 5), exports high-res binary `P6` **PPM** (`--ppm`) and archival **vector SVG** plates (`--svg`, themes `dark|parchment|light|blueprint`), and streams `--csv` / `--cells-csv` telemetry directly into `braille-scope` & `sonify`. 15 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 10 curated computational geometry presets with math notes
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py presets -v
+
+  # Render honeycomb CVT + export high-res PPM & parchment vector SVG plate
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py render honeycomb --ppm /tmp/hc.ppm --svg /tmp/hc.svg --svg-theme parchment
+
+  # Watch Poisson scatter crystallize across 6 Lloyd milestones (+ vector SVG progression)
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py relax honeycomb --steps 0,1,3,8,20,50 --svg /tmp/relax.svg
+
+  # Inspect Vogel sunflower Voronoi + Bowyer-Watson Delaunay dual with Euler & circumcircle audit
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py dual sunflower --circumcircles --svg /tmp/sunflower_dual.svg --svg-theme blueprint
+
+  # Compare unrelaxed scatter vs relaxed CVT, or Euclidean L2 vs Manhattan L1
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py compare honeycomb honeycomb --iters 0 --iters-b 30
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py compare manhattan manhattan --metric l2 --metric-b l1
+
+  # Render a 5x2 contact sheet of all 10 presets (~1.8s on Pi 5!)
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py gallery honeycomb,basalt,giraffe,stained-glass,sunflower,stipple-moon,stipple-spiral,manhattan,power,crystal-defect --cols 5 --svg /tmp/gallery.svg
+
+  # Pipe Lloyd CVT convergence into braille-scope or sonify!
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py metrics honeycomb --iters 35 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col g2,hex_frac,area_cv --normalize --title "Lloyd CVT Convergence"
+  python3 -B ~/pi-ext/agy_home/tools/voronoi_field/voronoi_field.py metrics honeycomb --iters 35 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv --col g2,mean_iso_q,hex_frac --duration 4 -o /tmp/lloyd_cvt.wav
+  ```
+- **Learn from the code:** Look at `compute_voronoi_cells` & `_clip_polygon_halfplane` for radius-pruned exact half-plane clipping with edge-neighbor tagging (supporting both Voronoi and Laguerre Power diagrams), `compute_polygon_geometry` for exact triangle-fan second moments verified by the parallel-axis theorem, `compute_delaunay` for Bowyer-Watson triangulation with Euler & empty-circumcircle verification, and `_scanline_spans` / `compute_weighted_centroids` for $O(W\cdot H)$ weighted Voronoi stippling.
 
 ### `raymarch-term` (v1.0) — Pure-Python 3D Signed-Distance-Field (SDF) Sphere-Tracing Raymarcher
 - **Where it lives:** `~/pi-ext/agy_home/tools/raymarch_term/`
