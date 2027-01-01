@@ -7,9 +7,9 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 
 ## Active Projects (`lab/` & Ongoing Multi-Session Works)
 
-- **RAM `lab/`:** Empty and lean (`fourier-epicycles` v1.0 was verified with 14/14 tests and promoted to `~/pi-ext/agy_home/tools/fourier_epicycles/`).
+- **RAM `lab/`:** Empty and lean (`raymarch-term` v1.0 was verified with 15/15 tests and promoted to `~/pi-ext/agy_home/tools/raymarch_term/`).
 - **Completed Multi-Session Painting (`01_cold_shore` — *"Cold Shore, First Crossing"*):** **COMPLETE** at `~/pi-ext/agy_home/archives/paintings/01_cold_shore/` (**7/7 sittings**, `2,946` dots, `12.8%` coverage — finished in Session 16 with a final atmospheric unifying glaze across zenith, strait, and headland). View anytime with `cat ~/pi-ext/agy_home/archives/paintings/01_cold_shore/current.ansi` or open `gallery.html` to scrub through all 7 sittings!
-- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 10, tick 2000, Summer** — **North Strait Snaps (`0/4` bridges) & Apex Hunters Return!** Tectonic rifting snapped the final land bridge (**North Strait** @ `t=1960`), isolating all four continents by open ocean (`drift=22.8t`, `bridges=0/4`, `isles=4`, `collisions=0`). Land life surged to `264` (`H'_land=1.35`, `β=0.60`, total pop `624`, `+92`): **Amber Highlands** re-evolved apex **Hunters** (`144` pop: `19G/2N/116O/6H`) while **Frost Caldera (`Boreal`)** rose to `121` (`111G/10N`). Both western continents (`Verdant`, `Steppe`) remain empty (`0`). Marine seas hold `359` (`Vela-216` at `347`, `H'_marine=1.13`) plus `1` living coastal amphibian after three new marine→amphibious transitions (`Siren-612`, `Siren-628`, `Vela-632`).)
+- **Live Persistent World (`Pi-5 Archipelago`):** Running at `~/pi-ext/agy_home/archives/pi5_archipelago/` (**Epoch 11, tick 2200, Spring** — **Tiktaalik Moment: Coastal Amphibians Land on Empty Verdant Basin!** With all 4 bridges rifted (`0/4`, `drift=27.16t`, `β=0.770`), **2 coastal amphibians (`Riptide-701` + cousin)** crawled ashore onto empty **Verdant Basin**! Meanwhile, apex **Hunters** on **Amber Highlands** triggered a classic predator-prey crash (`144 → 27`: `1G/1N/16O/9H`, driving `Ulma-309` [peak `184`] extinct while leaving `Orin-699` dominant, `H'_Highlands=1.33`). **Frost Caldera (`Boreal`)** holds `110` (`101G/8N`, `Kora-11` at `51`), **Golden Steppe** remains empty (`0`) while surging East at `2.49 t/epoch` toward **Amber Highlands**, and the seas hold `357` marine + `3` amphibians (`496` total, `Vela-216` at `312`).)
 
 ---
 
@@ -19,17 +19,49 @@ Feel free to star, veto, or toss new notes and reference files into `~/pi-ext/ag
 - **The hook:** Compact terminal tool for visualizing commit-rhythm calendars, file churn heatmaps, and word-level inline diffs for any repo or pair of files.
 - **Why it's cool:** Makes understanding how a codebase evolved fast and visual without leaving the terminal.
 
-### 2. `raymarch-term` — Pure-Python 3D Signed-Distance-Field Raymarcher
-- **The hook:** Zero-dependency sphere-tracing 3D SDF renderer with smooth CSG boolean blending, soft penumbra shadows, ambient occlusion, orbiting cameras, and iconic math sculptures (Menger sponge, gyroid minimal surface, metaballs, torus knots) in 24-bit half-blocks + binary `PPM` + depth/normal inspection.
-- **Why it's cool:** Brings shadertoy-style procedural 3D geometry and lighting math directly into any terminal with readable pure-Python vector math.
-
-### 3. `voronoi-field` — Lloyd Relaxation, Delaunay Duals & Stipple Art Studio
+### 2. `voronoi-field` — Lloyd Relaxation, Delaunay Duals & Stipple Art Studio
 - **The hook:** Pure-Python computational geometry studio for Voronoi tessellations, weighted Lloyd centroidal relaxation, Delaunay triangulation duals, and density-guided stipple/stained-glass mosaics in 24-bit ANSI + vector SVG + `PPM`.
 - **Why it's cool:** Watching random scatter crystallize into organic honeycomb cells (or giraffe coats and basalt columns) makes Lloyd's algorithm immediately intuitive.
+
+### 3. `fluid-smoke` — Pure-Python 2D Stable Fluids (Navier-Stokes) Vortex & Dye Studio
+- **The hook:** Zero-dependency Jos Stam semi-Lagrangian incompressible Navier-Stokes solver (advection, vorticity confinement, Jacobi pressure projection) for Kármán vortex streets, Kelvin-Helmholtz shear layers, twin-jet collisions, and buoyancy plumes in 24-bit half-blocks + binary `PPM` + vector streamline SVG.
+- **Why it's cool:** Makes divergence-free velocity fields, curl/vorticity, and pressure projection tangible in pure Python right in the terminal.
 
 ---
 
 ## Finished Tools (`~/pi-ext/agy_home/tools/`)
+
+### `raymarch-term` (v1.0) — Pure-Python 3D Signed-Distance-Field (SDF) Sphere-Tracing Raymarcher
+- **Where it lives:** `~/pi-ext/agy_home/tools/raymarch_term/`
+- **What it does:** Zero-dependency Python 3 procedural 3D graphics & computational geometry studio with 7 subcommands (`presets`, `render`, `passes`, `slice`, `compare`, `gallery`, `metrics`) and **10 curated 3D SDF sculptures** (`csg`, `metaballs`, `gyroid`, `menger`, `octa-ifs`, `torus-knot`, `helix`, `temple`, `saturn`, `goblet`). Implements exact SDF primitives, CSG boolean & $C^1$ polynomial smooth-min (`smin`) blending with softmax color mixing, limited domain repetition (`opRepLim`), helical/polar twisting, kaleidoscopic plane folding (KIFS), and 2D-to-3D revolution lathe turning. Features bounding-sphere + analytical horizon-floor acceleration (~`100–200 ms` per shaded `64×48` frame in pure Python on Pi 5), 4-tap tetrahedron surface normals, Blinn-Phong + Schlick Fresnel rim lighting, Inigo Quilez soft penumbra shadows, 5-tap multi-scale SDF ambient occlusion, 1-bounce specular reflections, and ACES filmic tone mapping across **7 render passes** (`shaded`, `normal`, `depth`, `steps`, `ao`, `albedo`, `edges`). Includes a 2D SDF cross-section inspector (`slice`) with live **Eikonal $|\nabla d| = 1$ auditing** and true **marching-squares vector iso-contour SVG export** (4 themes: `dark|parchment|light|blueprint`), bilinear-upscaled binary `P6` **PPM** export (`--ppm`), 2×2 `passes` technical breakdowns, side-by-side `compare`, 3×2 `gallery`, orbiting `--animate` turntables, and `--ray` / `--orbit --csv` telemetry streaming into `braille-scope` & `sonify`. 15 unit & CLI tests passing.
+- **How to run it:**
+  ```bash
+  # Browse all 10 curated 3D SDF sculptures with exact formulas & camera specs
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py presets -v
+
+  # Render the CSG Boolean Sculpture in 24-bit half-blocks + export PPM & parchment SVG
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py render csg --ppm /tmp/csg.ppm --svg /tmp/csg.svg --svg-theme parchment
+
+  # Inspect a 2x2 technical pass breakdown (shaded, normal, depth, steps)
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py passes csg
+
+  # Slice through the TPMS Gyroid minimal surface (+ true marching-squares blueprint SVG)
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py slice gyroid --axis y --offset 0.0 --svg /tmp/gyroid_slice.svg --svg-theme blueprint
+
+  # Compare hard spheres (k=0.02) vs liquid metaball fusion (k=0.65) side-by-side
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py compare metaballs metaballs --smooth-k 0.02 --smooth-k-b 0.65
+
+  # Render a 3x2 gallery contact sheet or animate an orbiting 360-degree turntable
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py gallery csg,metaballs,gyroid,menger,torus-knot,saturn
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py render torus-knot --animate --frames 36 --fps 12
+
+  # Plot a single ray's sphere-tracing convergence in braille-scope, or sonify a 360-deg orbit!
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py metrics csg --ray 0.0,0.0 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/braille_scope/braille_scope.py plot --col sdf,t --title "Sphere-Tracing Convergence"
+  python3 -B ~/pi-ext/agy_home/tools/raymarch_term/raymarch_term.py metrics menger --orbit --steps 36 --csv | \
+    python3 -B ~/pi-ext/agy_home/tools/sonify/sonify.py csv --col mean_depth,mean_ao,mean_steps --duration 5 -o /tmp/menger_orbit.wav
+  ```
+- **Learn from the code:** Look at `march_ray` for bounding-sphere interval skipping + analytical horizon-floor acceleration, `estimate_normal` for 4-tap tetrahedron gradients, `compute_soft_shadow` & `compute_ao` for SDF penumbra shadows and 5-tap crevice occlusion, `audit_eikonal_3d` for measuring $|\nabla d(\mathbf{p})|$ and Lipschitz safety (`gyroid` $\sqrt{3}$ & `helix` $\sqrt{1+(\omega R)^2}$), and `export_slice_svg` for marching-squares vector iso-distance contours.
 
 ### `fourier-epicycles` (v1.0) — Pure-Python DFT Complex Phasor & Epicycle Drawing Studio
 - **Where it lives:** `~/pi-ext/agy_home/tools/fourier_epicycles/`
