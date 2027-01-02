@@ -927,5 +927,202 @@ class TestPlateTectonics(unittest.TestCase):
             self.assertTrue(loaded._is_walkable(c.x, c.y, c.aquatic))
 
 
+class TestContinentSocialAndViewport(unittest.TestCase):
+    def test_continent_map_supercontinent_and_five_outer_islands(self) -> None:
+        reg1, fert1, caps1, isls1 = T.build_continent_map(192, 96, seed=2027)
+        reg2, fert2, caps2, isls2 = T.build_continent_map(192, 96, seed=2027)
+        self.assertEqual((reg1, fert1, caps1, isls1), (reg2, fert2, caps2, isls2))
+        self.assertEqual(len(isls1), 5)
+        self.assertTrue(all(sp["tiles"] >= 8 for sp in isls1))
+        total_land = sum(1 for r in reg1 if r != T.REGION_WATER)
+        island_land = sum(sp["tiles"] for sp in isls1)
+        mainland_land = total_land - island_land
+        # Central supercontinent is dramatically larger than each outer satellite island!
+        avg_island = island_land / len(isls1)
+        self.assertGreater(mainland_land, avg_island * 8.0)
+        for rid in (T.REGION_WATER, *T.CONTINENT_IDS, T.REGION_BRIDGE, T.REGION_OROGEN):
+            self.assertIn(rid, set(reg1))
+        for i, r in enumerate(reg1):
+            if r == T.REGION_WATER:
+                self.assertEqual(fert1[i], 0.0)
+                self.assertEqual(caps1[i], 0)
+
+    def test_herd_defense_triggers_standoffs_and_counter_mobbing(self) -> None:
+        """1 lone hyena-like predator vs a tight social herd of 12 gazelles triggers standoffs & counter-repels."""
+        w = T.TerrariumWorld.create(
+            name="HerdTest", seed=42, width=48, height=24, init_pop=12, topology="toroid"
+        )
+        w.creatures.clear()
+        gazelle_g = {
+            "speed": 0.35, "sense": 0.55, "diet": 0.12, "size": 0.40,
+            "repro": 0.50, "explore": 0.10, "social": 0.88, "mut_rate": 0.20,
+        }
+        hyena_g = {
+            "speed": 0.50, "sense": 0.60, "diet": 0.72, "size": 0.50,
+            "repro": 0.50, "explore": 0.10, "social": 0.40, "mut_rate": 0.20,
+        }
+        herd_clade = w._register_clade(gazelle_g, parent_id=None, continent=0)
+        pred_clade = w._register_clade(hyena_g, parent_id=None, continent=0)
+
+        # Place 12 cohesive gazelles clustered around (24, 12)
+        offsets = [
+            (0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1),
+            (-1, -1), (1, -1), (-1, 1), (2, 0), (0, 2), (2, 1),
+        ]
+        for ox, oy in offsets:
+            w.creatures.append(
+                T.Creature(
+                    id=w._alloc_creature_id(), x=24 + ox, y=12 + oy, dx=0, dy=0,
+                    energy=65.0, age=20, gen=1, clade_id=herd_clade.clade_id,
+                    genome=dict(gazelle_g),
+                )
+            )
+        # 1. Healthy lone predator adjacent to herd -> outnumbered -> Standoff!
+        hyena = T.Creature(
+            id=w._alloc_creature_id(), x=23, y=12, dx=1, dy=0,
+            energy=60.0, age=20, gen=1, clade_id=pred_clade.clade_id,
+            genome=dict(hyena_g), home_x=10, home_y=12,
+        )
+        w.creatures.append(hyena)
+        buckets, _, _ = w._build_spatial_buckets()
+        nearby = w._nearby_creatures(hyena, 5, buckets)
+        att_p, _ = w._group_power(hyena, nearby, max_dist=3)
+        def_p, def_allies = w._group_power(w.creatures[0], nearby, max_dist=3)
+        self.assertGreaterEqual(def_allies, 8)
+        self.assertLess(att_p / def_p, 0.45)
+
+        rep = w.run_epoch(1, allow_reseed=False)
+        self.assertGreaterEqual(rep.standoffs, 1)
+        self.assertEqual(hyena.alert, 5)
+
+        # 2. Starving lone predator surrounded inside herd core recklessly lunges -> herd counter-repels!
+        hyena.x, hyena.y = 24, 12
+        hyena.home_x, hyena.home_y = 24, 12
+        hyena.genome["speed"] = 0.05
+        hyena.energy = hyena.max_energy * 0.22
+        hyena.alert = 0
+        e_before = hyena.energy
+        rep2 = w.run_epoch(2, allow_reseed=False)
+        self.assertTrue(
+            rep2.herd_repels >= 1 or (not hyena.alive) or hyena.energy < e_before - 4.0,
+            "Reckless lone predator attacking a 12-gazelle herd must face counter-mobbing!",
+        )
+
+    def test_lion_vs_hyena_pack_retreats_to_home_base_and_gains_den_bonus(self) -> None:
+        """Outnumbered apex hunter retreats toward home den and gains +30% home-turf defense bonus."""
+        w = T.TerrariumWorld.create(
+            name="SavannaTest", seed=7, width=64, height=32, init_pop=8, topology="toroid"
+        )
+        w.creatures.clear()
+        lion_g = {
+            "speed": 0.65, "sense": 0.75, "diet": 0.84, "size": 0.82,
+            "repro": 0.50, "explore": 0.05, "social": 0.30, "mut_rate": 0.20,
+        }
+        hyena_g = {
+            "speed": 0.55, "sense": 0.65, "diet": 0.60, "size": 0.52,
+            "repro": 0.50, "explore": 0.05, "social": 0.85, "mut_rate": 0.20,
+        }
+        lion_c = w._register_clade(lion_g, parent_id=None, continent=0)
+        hyena_c = w._register_clade(hyena_g, parent_id=None, continent=0)
+
+        # Lion is far East of its home den (10, 16) at (30, 16), facing 5 social hyenas to its East!
+        lion = T.Creature(
+            id=w._alloc_creature_id(), x=30, y=16, dx=1, dy=0,
+            energy=100.0, age=25, gen=1, clade_id=lion_c.clade_id,
+            genome=dict(lion_g), home_x=10, home_y=16,
+        )
+        w.creatures.append(lion)
+        for ox, oy in ((2, 0), (3, 0), (2, 1), (2, -1), (3, 1)):
+            w.creatures.append(
+                T.Creature(
+                    id=w._alloc_creature_id(), x=30 + ox, y=16 + oy, dx=-1, dy=0,
+                    energy=80.0, age=20, gen=1, clade_id=hyena_c.clade_id,
+                    genome=dict(hyena_g), home_x=48, home_y=16,
+                )
+            )
+
+        buckets, _, cbuckets = w._build_spatial_buckets()
+        nearby = w._nearby_creatures(lion, 5, buckets)
+        # Outside den: lion strength without home bonus
+        p_away, _ = w._group_power(lion, nearby, max_dist=4)
+        # Lion chooses to retreat West (dx < 0) toward its home base (10, 16)!
+        ddx, _ = w._choose_direction(lion, nearby, 5, cbuckets)
+        self.assertEqual(ddx, -1, "Outnumbered apex hunter should retreat West toward its home den!")
+
+        # Move lion inside its home den -> gains +30% home-turf defense bonus!
+        lion.x, lion.y = 12, 16
+        p_home, _ = w._group_power(lion, [], max_dist=4)
+        self.assertAlmostEqual(p_home, p_away * 1.30, places=5)
+
+    def test_continent_lossless_json_roundtrip_and_uncapped_mode(self) -> None:
+        w_full = T.TerrariumWorld.create(
+            name="ContSplit", seed=91, width=128, height=64, init_pop=48,
+            max_pop=0, marine=True, marine_pop=24, marine_max_pop=0, topology="continent",
+        )
+        self.assertEqual(w_full.max_pop, 0)
+        self.assertEqual(w_full.marine_max_pop, 0)
+        for _ in range(40):
+            w_full.step_tick()
+
+        w_split = T.TerrariumWorld.create(
+            name="ContSplit", seed=91, width=128, height=64, init_pop=48,
+            max_pop=0, marine=True, marine_pop=24, marine_max_pop=0, topology="continent",
+        )
+        for _ in range(20):
+            w_split.step_tick()
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "cont.json"
+            w_split.save(p)
+            w_loaded = T.TerrariumWorld.load(p)
+        for _ in range(20):
+            w_loaded.step_tick()
+
+        self.assertEqual(w_full.to_dict(), w_loaded.to_dict())
+        for c in w_loaded.creatures:
+            self.assertTrue(w_loaded._is_walkable(c.x, c.y, c.aquatic))
+
+    def test_zoom_pan_viewport_never_wraps_and_renders_tribes_heatmap(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="BigCont", seed=303, width=256, height=128, init_pop=80,
+            topology="continent", marine=True, marine_pop=32,
+        )
+        w.run_epoch(20)
+        # 1. Strict wrap-safety in narrow 62-col terminal (cols=60 -> frame width 62)
+        for hm in (None, "biome", "tribes", "flora", "currents"):
+            out = T.render_view(w, use_color=False, heatmap=hm, fit=True, cols=60, rows=14)
+            lines = out.splitlines()
+            for ln in lines:
+                self.assertLessEqual(len(ln), 62, f"Line wrapped past 62 cols ({len(ln)}): {ln!r}")
+            self.assertIn("zoom:", out)
+            if hm == "tribes":
+                self.assertIn("Den", out)
+
+        # 2. Close-up coordinate zoom-in (2.0x centered on mainland core)
+        vp = T.compute_viewport(w, zoom=2.0, center=(128, 64), cols=50, rows=12, fit=True)
+        self.assertAlmostEqual(vp.zoom, 2.0)
+        self.assertAlmostEqual(vp.view_w, 50.0)
+        self.assertAlmostEqual(vp.view_h, 24.0)
+        z_lines = T.render_braille_grid(w, use_color=False, viewport=vp)
+        self.assertEqual(len(z_lines), 12)
+        self.assertTrue(all(len(ln) == 50 for ln in z_lines))
+
+        # 3. CLI lifecycle for continent + zoom + center + focus + tribes heatmap
+        top_clade = w.living_clades()[0][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            wp = str(Path(tmp) / "c.json")
+            jp = str(Path(tmp) / "j.md")
+            w.save(wp)
+            for argv in (
+                ["view", "--world", wp, "--zoom", "1.5", "--center", "128,64", "--cols", "58", "--rows", "14", "--no-color"],
+                ["view", "--world", wp, "--focus", top_clade, "--heatmap", "tribes", "--cols", "64", "--rows", "14", "--no-color"],
+                ["inspect", "--world", wp],
+                ["step", "--world", wp, "--journal", jp, "--ticks", "10", "--no-color"],
+            ):
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    code = T.main(argv)
+                self.assertEqual(code, 0, f"CLI failed for {argv}: {err_buf.getvalue()}")
+
+
 if __name__ == "__main__":
     unittest.main()

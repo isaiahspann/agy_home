@@ -1,43 +1,36 @@
 #!/usr/bin/env python3
-"""terrarium — Slow-motion wake-to-wake artificial life ecosystem (v4.0).
+"""terrarium — Slow-motion wake-to-wake artificial life ecosystem (v5.0).
 
 A zero-dependency Python 3 artificial life simulator designed to persist across
 scheduled sessions in a compact JSON state file (`world.json`) and record
 field-biologist dispatches (`journal.md`), while also supporting live terminal
-watching in 2x4 Unicode Braille and shaded terrain/biome/current/tectonics heatmaps.
+watching in terminal-aware zoom/pan 2x4 Unicode Braille and shaded terrain,
+biome, ocean-current, plate-tectonics, and clade-territory (`tribes`) heatmaps.
 
-Key mechanisms (v4.0 Continental Archipelago + Marine Seas + Plate Tectonics):
-- Two deterministic topologies:
-  * `archipelago` (default, 192x96 — 4x area): Four distinct continents
-    (Verdant Basin, Golden Steppe, Amber Highlands, Frost Caldera) linked by
-    slender 1-2 tile land bridges (isthmuses) and surrounded by a living ocean.
-    Each continent enforces distinct physical biome laws (undergrowth drag,
-    monsoon phase-shifted seasons, cold Bergmann's-rule heat loss, carrion
-    preservation) without hardcoded guild caps.
-  * `toroid` (classic 96x48): Seamless wrap-around oasis meadow (100% backward
-    compatible with v1.0, v2.0 & v3.0 world files).
-- Marine Ecosystem (v3.0, enabled by default on archipelago worlds):
-  * Coastal shelf kelp forests vs. open pelagic upwelling plumes
-  * Deterministic swirling ocean gyre currents assisting/resisting locomotion
-  * Buoyancy & hydrodynamic drag supporting marine guilds (Drifter filter-feeders,
-    shoaling Swimmers, Benthic reef scavengers, apex Leviathans) + marine snow
-  * Evolvable `aquatic` trait enabling coastal Amphibians and rare land<->sea
-    evolutionary transitions along shorelines
-- Plate Tectonics (v4.0, Phase 3, enabled by default on archipelago worlds):
-  * Slow continental drift driven by a Wilson-cycle mantle convection field
-  * Stretching & rifting of slender isthmuses into open ocean straits (and
-    re-uplift of new shoal bridges when plates approach)
-  * Peninsula calving of isolated micro-islands carrying founder clades
-  * Continental collisions uplifting alpine Suture Ridges (`REGION_OROGEN`)
-    and triggering Great Interchange evolutionary waves between joined biotas
-  * Automatic creature, flora, carrion & ocean-current continuity across shifts
-- Principled biophysical niche trade-offs:
-  * Deep-foraging & ruminant gut efficiency vs. cursorial sprint energy cost
-  * Live carrion/detritus & marine-snow nutrient pool enabling scavengers
-  * Predator ambush/stalking conservation, cover bonuses, and satiation dynamics
-  * Herd/shoal vigilance defense and spatial metapopulation refugia
-- Ecological diversity telemetry: Shannon guild diversity H' (land & marine),
-  clade entropy, inter-continental genetic beta-diversity, and migration events.
+Key mechanisms (v5.0 Continental Scale + Structured Social Ecology + Zoom Viewport):
+- Three deterministic topologies:
+  * `archipelago` (default, 192x96): Four distinct continents linked by slender
+    isthmuses, living marine seas, and Wilson-cycle plate tectonics.
+  * `continent` (v5.0, 512x256 default — scalable up to 1024x512+): One vast
+    multi-biome supercontinent (Verdant Heartlands, Great Golden Savanna, Amber
+    Crags, Boreal North, interior alpine ridge) ~35-50x larger than an archipelago
+    island, ringed by 5 classic-sized outer satellite islands & living seas.
+    Supports `--max-pop 0` for purely food-limited uncapped carrying capacity!
+  * `toroid` (classic 96x48): Seamless wrap-around oasis meadow.
+- Structured Social Ecology (v5.0):
+  * Emergent individual & group combat power scaled by body size, diet, energy,
+    and nearby kin `social` teamwork (no hardcoded species scripts).
+  * Herd Defense & Counter-Mobbing: cohesive social herds deter lone attackers
+    into standoffs and counter-strike reckless lunges ("100 gazelles vs 1 hyena").
+  * Pack Tactics & Carrion Sharing: social pack hunters coordinate kills on
+    larger targets and share fresh carrion.
+  * Home-Base Den Anchoring & Tactical Retreat Standoffs: independent apex
+    hunters anchor home territories with home-turf defense bonuses and fall back
+    toward their den when outnumbered by a rival pack ("lions vs hyenas").
+- Terminal-Aware Auto-Fit & Zoom/Pan Viewport (v5.0):
+  * Auto-fits current terminal dimensions (`shutil.get_terminal_size`) so frames
+    never word-wrap or glitch, with `--zoom`, `--center X,Y`, `--focus CLADE`,
+    `--cols`, `--rows`, `--heatmap tribes`, and live `watch` keyboard zoom/pan.
 - Exact RNG & world state serialization for bit-for-bit reproducible epochs.
 """
 
@@ -48,6 +41,8 @@ import json
 import math
 import os
 import random
+import re
+import shutil
 import sys
 import time
 from collections import Counter, deque
@@ -59,10 +54,10 @@ from typing import Any, Sequence
 # Constants & Encoding
 # ---------------------------------------------------------------------------
 
-VERSION = "4.0.0"
-SCHEMA_VERSION = 4
+VERSION = "5.0.0"
+SCHEMA_VERSION = 5
 
-TOPOLOGIES = ("archipelago", "toroid")
+TOPOLOGIES = ("archipelago", "continent", "toroid")
 DEFAULT_TOPOLOGY = "archipelago"
 
 # Classic v1 toroid dimensions & v2/v3 4x archipelago dimensions
@@ -77,6 +72,18 @@ ARCHIPELAGO_INIT_POP = 144
 ARCHIPELAGO_MAX_POP = 640
 ARCHIPELAGO_MARINE_INIT_POP = 80
 ARCHIPELAGO_MARINE_MAX_POP = 360
+
+# Massive supercontinent + classic satellite islands (v5.0)
+CONTINENT_WIDTH = 512
+CONTINENT_HEIGHT = 256
+CONTINENT_INIT_POP = 320
+CONTINENT_MAX_POP = 2400
+CONTINENT_MARINE_INIT_POP = 120
+CONTINENT_MARINE_MAX_POP = 800
+
+HEATMAP_MODES = ("flora", "fertility", "biome", "currents", "tectonics", "tribes")
+HOME_DEN_RADIUS = 8
+ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
 # Aquatic trait domain boundaries (0.0 = terrestrial, 0.5 = amphibious, 1.0 = marine)
 AMPHIBIOUS_LO = 0.34
@@ -279,6 +286,20 @@ ANSI_COAST = "\033[2;37m"
 ANSI_BRIDGE = "\033[37m"
 ANSI_OROGEN = "\033[1;37m"
 ANSI_FRAME = "\033[2;37m"
+TRIBE_PALETTE: tuple[str, ...] = (
+    "\033[92m",  # bright green
+    "\033[93m",  # bright yellow
+    "\033[91m",  # bright red
+    "\033[96m",  # bright cyan
+    "\033[95m",  # bright magenta
+    "\033[94m",  # bright blue
+    "\033[33m",  # warm amber
+    "\033[32m",  # forest green
+    "\033[35m",  # plum
+    "\033[36m",  # teal
+)
+TRIBE_GLYPHS_UNICODE = "●◆▲■◉◈▼▣★✦"
+TRIBE_GLYPHS_ASCII = "1234567890"
 GUILD_COLORS = {
     "grazer": "\033[92m",      # bright green
     "nomad": "\033[96m",       # bright cyan
@@ -843,6 +864,298 @@ def build_archipelago_map(
     return region, fertility, caps
 
 
+def build_continent_map(
+    width: int,
+    height: int,
+    seed: int,
+) -> tuple[bytearray, list[float], list[int], list[dict[str, Any]]]:
+    """Build a massive multi-biome supercontinent ringed by classic-sized outer satellite islands.
+
+    Returns (region_grid, fertility_grid, food_caps_grid, island_specs):
+      - Central supercontinent (~30-50x the area of a single archipelago island at 512x256)
+        spanning Verdant Heartlands, Great Golden Savanna, Amber Crags, Boreal North,
+        and a broken interior alpine spine (`REGION_OROGEN`) with navigable mountain passes.
+      - 5 outer satellite islands of classic archipelago-island scale separated by open sea,
+        with 2 linked by slender land bridges (`REGION_BRIDGE`) and 3 isolated in the ocean.
+    """
+    if width < 48 or height < 24:
+        raise ValueError("Continent topology requires dimensions of at least 48x24")
+
+    trng = random.Random(seed ^ 0x6C3A91D5)
+    area = width * height
+    region = bytearray(area)  # REGION_WATER (0)
+
+    # 1. Central Supercontinent silhouette (organic multi-harmonic coastline)
+    cx = 0.50 * (width - 1) + trng.uniform(-0.025, 0.025) * width
+    cy = 0.50 * (height - 1) + trng.uniform(-0.025, 0.025) * height
+    rx = 0.315 * width
+    ry = 0.335 * height
+
+    a2, p2 = trng.uniform(0.05, 0.12), trng.uniform(0.0, 2.0 * math.pi)
+    a3, p3 = trng.uniform(0.04, 0.10), trng.uniform(0.0, 2.0 * math.pi)
+    a5, p5 = trng.uniform(0.025, 0.06), trng.uniform(0.0, 2.0 * math.pi)
+    a7, p7 = trng.uniform(0.015, 0.035), trng.uniform(0.0, 2.0 * math.pi)
+
+    # Biome partition wave phases across the supercontinent interior
+    bp1 = trng.uniform(0.0, 2.0 * math.pi)
+    bp2 = trng.uniform(0.0, 2.0 * math.pi)
+    bp3 = trng.uniform(0.0, 2.0 * math.pi)
+
+    # Optional scenic interior lake (for larger maps) so inland shorelines exist
+    has_lake = width >= 140 and height >= 70
+    lake_cx = cx + trng.uniform(-0.18, 0.14) * rx
+    lake_cy = cy + trng.uniform(-0.10, 0.14) * ry
+    lake_rx = max(3.0, 0.065 * rx)
+    lake_ry = max(2.5, 0.085 * ry)
+
+    # Interior broken alpine spine (oriented diagonally NW->SE or NE->SW with natural passes)
+    spine_slope = trng.uniform(0.45, 0.85) * (1.0 if trng.random() < 0.5 else -1.0)
+    spine_off = trng.uniform(-0.08, 0.08)
+    spine_half_w = max(0.022, min(0.042, 3.2 / max(1.0, min(rx, ry))))
+    pass_phases = (
+        trng.uniform(-0.55, -0.20),
+        trng.uniform(0.15, 0.50),
+    )
+
+    mainland_tiles: list[tuple[int, int]] = []
+    # Bounding box for supercontinent evaluation (fast!)
+    mx0 = max(2, int(cx - rx * 1.28))
+    mx1 = min(width - 3, int(cx + rx * 1.28))
+    my0 = max(2, int(cy - ry * 1.28))
+    my1 = min(height - 3, int(cy + ry * 1.28))
+
+    inv_rx = 1.0 / max(1.0, rx)
+    inv_ry = 1.0 / max(1.0, ry)
+    inv_lrx = 1.0 / max(1.0, lake_rx)
+    inv_lry = 1.0 / max(1.0, lake_ry)
+
+    for y in range(my0, my1 + 1):
+        ny = (y - cy) * inv_ry
+        row_off = y * width
+        sin_ny2 = math.sin(ny * 3.2 + bp2)
+        for x in range(mx0, mx1 + 1):
+            nx = (x - cx) * inv_rx
+            r2 = nx * nx + ny * ny
+            if r2 > 1.56:
+                continue
+            r = math.sqrt(r2)
+            theta = math.atan2(ny, nx)
+            limit = (
+                0.96
+                + a2 * math.cos(2.0 * theta + p2)
+                + a3 * math.sin(3.0 * theta + p3)
+                + a5 * math.cos(5.0 * theta + p5)
+                + a7 * math.sin(7.0 * theta + p7)
+            )
+            if r > limit:
+                continue
+            if has_lake:
+                ldx = (x - lake_cx) * inv_lrx
+                ldy = (y - lake_cy) * inv_lry
+                if ldx * ldx + ldy * ldy < 1.0 + 0.18 * math.sin(3.0 * math.atan2(ldy, ldx) + bp3):
+                    continue
+
+            # Assign seamless interior macro-biome
+            wob_n = 0.11 * math.sin(nx * 3.5 + bp1)
+            wob_e = 0.14 * sin_ny2 + 0.06 * math.cos(nx * 2.5 + bp3)
+            if ny < -0.34 + wob_n:
+                reg = REGION_BOREAL
+            elif ny > 0.28 + 0.10 * math.cos(nx * 3.0 + bp2) and nx < 0.30 + wob_e:
+                reg = REGION_HIGHLANDS
+            elif nx < -0.08 + wob_e:
+                reg = REGION_VERDANT
+            else:
+                reg = REGION_STEPPE
+
+            # Broken interior alpine mountain spine with navigable passes
+            if r < limit - 0.10:
+                spine_d = abs(ny - (spine_slope * nx + spine_off))
+                if spine_d < spine_half_w:
+                    in_pass = any(abs(nx - pp) < 0.13 for pp in pass_phases)
+                    if not in_pass and -0.68 < nx < 0.68:
+                        reg = REGION_OROGEN
+
+            region[row_off + x] = reg
+            mainland_tiles.append((x, y))
+
+    # 2. Ring of 5 outer satellite islands (classic archipelago-island scale!)
+    # At 512x256, rx~24, ry~15 -> ~1,130 tiles each (matching 192x96 archipelago islands!).
+    isl_rx_base = min(26.0, max(4.2, width * 0.048))
+    isl_ry_base = min(16.0, max(3.2, height * 0.060))
+    island_anchors = [
+        ("NW Atoll", 0.11, 0.16, REGION_VERDANT, True),
+        ("NE Steppe Isle", 0.89, 0.17, REGION_STEPPE, False),
+        ("SW Crag Isle", 0.11, 0.84, REGION_HIGHLANDS, False),
+        ("SE Frost Isle", 0.89, 0.83, REGION_BOREAL, True),
+        ("Far Rim Isle", 0.93 if trng.random() < 0.5 else 0.07, 0.50, REGION_HIGHLANDS, False),
+    ]
+    island_specs: list[dict[str, Any]] = []
+    # Quick mainland coast sample for carving bridges to 2 of the 5 outer islands
+    coast_sample = mainland_tiles[:: max(1, len(mainland_tiles) // 900)] if mainland_tiles else []
+
+    for idx_i, (iname, fx, fy, ibiome, has_bridge) in enumerate(island_anchors):
+        icx = fx * (width - 1) + trng.uniform(-0.015, 0.015) * width
+        icy = fy * (height - 1) + trng.uniform(-0.02, 0.02) * height
+        irx = isl_rx_base * trng.uniform(0.86, 1.14)
+        iry = isl_ry_base * trng.uniform(0.86, 1.14)
+        ia2, ip2 = trng.uniform(0.06, 0.15), trng.uniform(0.0, 2.0 * math.pi)
+        ia3, ip3 = trng.uniform(0.04, 0.12), trng.uniform(0.0, 2.0 * math.pi)
+
+        ix0 = max(2, int(icx - irx * 1.3))
+        ix1 = min(width - 3, int(icx + irx * 1.3))
+        iy0 = max(2, int(icy - iry * 1.3))
+        iy1 = min(height - 3, int(icy + iry * 1.3))
+        isl_tiles: list[tuple[int, int]] = []
+
+        # Keep at least a 3-tile clear channel from the supercontinent before bridges
+        pad = max(2, int(round(width * 0.008)))
+        for y in range(iy0, iy1 + 1):
+            ny = (y - icy) / max(1.0, iry)
+            row_off = y * width
+            for x in range(ix0, ix1 + 1):
+                if region[row_off + x] != REGION_WATER:
+                    continue
+                nx = (x - icx) / max(1.0, irx)
+                r = math.hypot(nx, ny)
+                th = math.atan2(ny, nx)
+                lim = 0.94 + ia2 * math.cos(2.0 * th + ip2) + ia3 * math.sin(3.0 * th + ip3)
+                if r <= lim:
+                    # Ensure open-water moat between island and supercontinent
+                    mnx = (x - cx) * inv_rx
+                    mny = (y - cy) * inv_ry
+                    mr = math.hypot(mnx, mny)
+                    mth = math.atan2(mny, mnx)
+                    mlim = (
+                        0.96
+                        + a2 * math.cos(2.0 * mth + p2)
+                        + a3 * math.sin(3.0 * mth + p3)
+                        + a5 * math.cos(5.0 * mth + p5)
+                        + a7 * math.sin(7.0 * mth + p7)
+                    )
+                    if mr > mlim + max(0.06, (pad + 1.5) / max(1.0, min(rx, ry))):
+                        region[row_off + x] = ibiome
+                        isl_tiles.append((x, y))
+
+        if len(isl_tiles) < 8:
+            # Fallback tiny island core at (icx, icy)
+            cx_i = max(2, min(width - 3, int(round(icx))))
+            cy_i = max(2, min(height - 3, int(round(icy))))
+            for dy in (-1, 0, 1):
+                for dx in (-2, -1, 0, 1, 2):
+                    tx, ty = cx_i + dx, cy_i + dy
+                    if 1 <= tx < width - 1 and 1 <= ty < height - 1 and region[ty * width + tx] == REGION_WATER:
+                        region[ty * width + tx] = ibiome
+                        isl_tiles.append((tx, ty))
+
+        island_specs.append({
+            "name": iname,
+            "biome": ibiome,
+            "cx": round(icx, 1),
+            "cy": round(icy, 1),
+            "tiles": len(isl_tiles),
+            "bridged": has_bridge,
+        })
+
+        # Carve a slender sandbar bridge for selected islands
+        if has_bridge and isl_tiles and coast_sample:
+            isample = isl_tiles[:: max(1, len(isl_tiles) // 60)]
+            best_p = min(
+                ((ia, ma) for ia in isample for ma in coast_sample),
+                key=lambda pp: (pp[0][0] - pp[1][0]) ** 2 + (pp[0][1] - pp[1][1]) ** 2,
+            )
+            carve_dynamic_bridge(
+                region,
+                [0.0] * area,  # fertility computed uniformly below
+                [0] * area,
+                width,
+                height,
+                best_p[0][0],
+                best_p[0][1],
+                best_p[1][0],
+                best_p[1][1],
+                seed=seed,
+                salt=0x8831A41 ^ (idx_i * 0x1B2C3D),
+                thicken_prob=0.14,
+            )
+
+    # 3. Fast precomputed harmonic + localized oasis fertility across all land tiles
+    phase_x = trng.uniform(0.0, 2.0 * math.pi)
+    phase_y = trng.uniform(0.0, 2.0 * math.pi)
+    phase_x2 = trng.uniform(0.0, 2.0 * math.pi)
+    phase_y2 = trng.uniform(0.0, 2.0 * math.pi)
+
+    sin_x1 = [math.sin(2.0 * math.pi * x / width * 5.0 + phase_x) for x in range(width)]
+    cos_y1 = [math.cos(2.0 * math.pi * y / height * 4.0 + phase_y) for y in range(height)]
+    sin_x2 = [math.sin(2.0 * math.pi * x / width * 11.0 + phase_x2) for x in range(width)]
+    cos_y2 = [math.cos(2.0 * math.pi * y / height * 9.0 + phase_y2) for y in range(height)]
+
+    # Seed localized fertile river valleys / watering holes across the supercontinent
+    oases: list[tuple[float, float, float, float, float]] = []
+    for _ in range(10):
+        ox = trng.uniform(cx - 0.85 * rx, cx + 0.85 * rx)
+        oy = trng.uniform(cy - 0.85 * ry, cy + 0.85 * ry)
+        orx = trng.uniform(0.09 * rx, 0.22 * rx)
+        ory = trng.uniform(0.10 * ry, 0.24 * ry)
+        ostrength = trng.uniform(0.55, 0.95)
+        oases.append((ox, oy, orx, ory, ostrength))
+
+    fertility = [0.0] * area
+    caps = [0] * area
+
+    for y in range(height):
+        row_off = y * width
+        cy1 = cos_y1[y]
+        cy2 = cos_y2[y]
+        # Pre-filter oases whose vertical envelope covers row y
+        row_oases = [
+            (ox, (y - oy) / ory, 1.0 / orx, ostrength)
+            for ox, oy, orx, ory, ostrength in oases
+            if abs(y - oy) < 2.8 * ory
+        ]
+        for x in range(width):
+            idx = row_off + x
+            reg = region[idx]
+            if reg == REGION_WATER:
+                continue
+            if reg == REGION_BRIDGE:
+                fert = clamp(0.11 + 0.03 * sin_x2[x] * cy2, 0.08, 0.16)
+                fertility[idx] = fert
+                caps[idx] = max(3, min(6, int(round(3 + 16 * fert))))
+                continue
+
+            wave = 0.20 * sin_x1[x] * cy1 + 0.11 * sin_x2[x] * cy2
+            val = 0.44 + wave
+            for ox, dy_n, inv_orx, ostrength in row_oases:
+                dx_n = (x - ox) * inv_orx
+                if abs(dx_n) < 2.8:
+                    d2 = dx_n * dx_n + dy_n * dy_n
+                    if d2 < 7.84:
+                        val += ostrength * math.exp(-0.5 * d2)
+
+            if reg == REGION_VERDANT:
+                fert = clamp(0.30 + 0.62 * clamp(val / 1.30), 0.24, 1.0)
+                cap = max(11, min(MAX_FOOD, int(round(11 + (MAX_FOOD - 11) * fert))))
+            elif reg == REGION_STEPPE:
+                fert = clamp(0.18 + 0.60 * clamp(val / 1.25), 0.14, 0.88)
+                cap = max(7, min(MAX_FOOD, int(round(7 + (MAX_FOOD - 9) * fert))))
+            elif reg == REGION_HIGHLANDS:
+                norm = clamp(val / 1.38)
+                fert = clamp(0.09 + 0.85 * (norm ** 1.48), 0.09, 0.96)
+                cap = max(4, min(MAX_FOOD, int(round(4 + (MAX_FOOD - 5) * fert))))
+            elif reg == REGION_OROGEN:
+                fert = clamp(0.14 + 0.34 * clamp(val / 1.30), 0.10, 0.50)
+                cap = max(5, min(16, int(round(5 + 18 * fert))))
+            else:  # REGION_BOREAL
+                norm = clamp(val / 1.35)
+                fert = clamp(0.11 + 0.78 * (norm ** 1.30), 0.11, 0.92)
+                cap = max(5, min(MAX_FOOD, int(round(5 + (MAX_FOOD - 6) * fert))))
+
+            fertility[idx] = fert
+            caps[idx] = cap
+
+    return region, fertility, caps, island_specs
+
+
 def build_plate_templates(
     width: int,
     height: int,
@@ -1202,7 +1515,16 @@ class Creature:
     kills: int = 0
     continent: int = 0
     aquatic: float = 0.0
+    home_x: int = -1
+    home_y: int = -1
+    alert: int = 0
     alive: bool = True
+
+    def __post_init__(self) -> None:
+        if self.home_x < 0:
+            self.home_x = self.x
+        if self.home_y < 0:
+            self.home_y = self.y
 
     @property
     def domain(self) -> str:
@@ -1242,14 +1564,21 @@ class Creature:
             d["continent"] = self.continent
         if self.aquatic != 0.0:
             d["aquatic"] = self.aquatic
+        if self.home_x != self.x or self.home_y != self.y:
+            d["home_x"] = self.home_x
+            d["home_y"] = self.home_y
+        if self.alert > 0:
+            d["alert"] = self.alert
         return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Creature":
+        x = int(data["x"])
+        y = int(data["y"])
         return cls(
             id=int(data["id"]),
-            x=int(data["x"]),
-            y=int(data["y"]),
+            x=x,
+            y=y,
             dx=int(data["dx"]),
             dy=int(data["dy"]),
             energy=float(data["energy"]),
@@ -1261,6 +1590,9 @@ class Creature:
             kills=int(data.get("kills", 0)),
             continent=int(data.get("continent", 0)),
             aquatic=float(data.get("aquatic", 0.0)),
+            home_x=int(data.get("home_x", x)),
+            home_y=int(data.get("home_y", y)),
+            alert=int(data.get("alert", 0)),
             alive=True,
         )
 
@@ -1542,6 +1874,11 @@ class EpochReport:
     tectonic_bridges: list[dict[str, Any]] = field(default_factory=list)
     tectonic_collisions: list[dict[str, Any]] = field(default_factory=list)
     tectonic_calvings: list[dict[str, Any]] = field(default_factory=list)
+    # Structured Social Ecology telemetry (v5.0)
+    standoffs: int = 0
+    herd_repels: int = 0
+    pack_kills: int = 0
+    skirmishes: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -1571,9 +1908,14 @@ class TerrariumWorld:
         if topology == "archipelago":
             if width < 24 or height < 12:
                 raise ValueError("Archipelago dimensions must be at least 24x12")
+        elif topology == "continent":
+            if tectonics:
+                raise ValueError("Plate tectonics is currently supported only in 'archipelago' topology")
+            if width < 48 or height < 24:
+                raise ValueError("Continent dimensions must be at least 48x24")
         else:
             if marine:
-                raise ValueError("Marine ecosystem requires 'archipelago' topology")
+                raise ValueError("Marine ecosystem requires 'archipelago' or 'continent' topology")
             if tectonics:
                 raise ValueError("Plate tectonics requires 'archipelago' topology")
             if width < 8 or height < 8:
@@ -1583,12 +1925,14 @@ class TerrariumWorld:
         self.seed = seed
         self.width = width
         self.height = height
-        self.max_pop = max_pop
+        self.max_pop = max(0, int(max_pop))  # 0 = uncapped (purely food-limited!)
         self.topology = topology
+        self.has_ocean = topology in ("archipelago", "continent")
         self.marine = bool(marine)
         self.tectonics = bool(tectonics)
         self.tectonics_state: TectonicState | None = None
         self.plate_templates: dict[str, Any] | None = None
+        self.island_specs: list[dict[str, Any]] = []
         self.base_fert_lookup: dict[int, dict[tuple[int, int], tuple[float, int]]] = {}
         self.plate_owner: list[int] = [0] * (width * height)
         self.tick = 0
@@ -1597,6 +1941,10 @@ class TerrariumWorld:
         self.next_clade_num = 1
         self.total_crossings = 0
         self.total_amphibious_crossings = 0
+        self.total_standoffs = 0
+        self.total_herd_repels = 0
+        self.total_pack_kills = 0
+        self.total_skirmishes = 0
         self.rng = random.Random(seed)
 
         if topology == "archipelago":
@@ -1630,7 +1978,9 @@ class TerrariumWorld:
                 if (width == ARCHIPELAGO_WIDTH and height == ARCHIPELAGO_HEIGHT)
                 else max(24, int(round(len(self.water_indices) * 0.042)))
             )
-            self.marine_max_pop = default_m_max if marine_max_pop is None else max(4, int(marine_max_pop))
+            self.marine_max_pop = (
+                default_m_max if marine_max_pop is None else max(0, int(marine_max_pop))
+            )
 
             if self.tectonics:
                 self.tectonics_state = (
@@ -1649,6 +1999,34 @@ class TerrariumWorld:
                 )
                 if needs_rebuild:
                     self._rebuild_tectonic_map(translate_world=False)
+        elif topology == "continent":
+            self.region, self.fertility, self.food_caps, self.island_specs = build_continent_map(
+                width, height, seed
+            )
+            (
+                self.water_depth,
+                self.land_depth,
+                self.marine_fertility,
+                self.marine_caps,
+                self.cur_x,
+                self.cur_y,
+            ) = build_marine_map(width, height, seed, self.region)
+            self.land_indices = [i for i, r in enumerate(self.region) if r != REGION_WATER]
+            self.water_indices = [i for i, r in enumerate(self.region) if r == REGION_WATER]
+            self.shelf_indices = [i for i in self.water_indices if self.water_depth[i] <= SHELF_MAX_DEPTH]
+            self.pelagic_indices = [i for i in self.water_indices if self.water_depth[i] > SHELF_MAX_DEPTH]
+            self.continent_indices = {
+                cid: [i for i, r in enumerate(self.region) if r == cid]
+                for cid in CONTINENT_IDS
+            }
+            default_m_max = (
+                CONTINENT_MARINE_MAX_POP
+                if (width == CONTINENT_WIDTH and height == CONTINENT_HEIGHT)
+                else max(32, int(round(len(self.water_indices) * 0.015)))
+            )
+            self.marine_max_pop = (
+                default_m_max if marine_max_pop is None else max(0, int(marine_max_pop))
+            )
         else:
             self.region = bytearray([REGION_VERDANT] * (width * height))
             self.fertility, self.food_caps = build_fertility_map(width, height, seed)
@@ -1701,6 +2079,13 @@ class TerrariumWorld:
             cap_pop = ARCHIPELAGO_MAX_POP if max_pop is None else max_pop
             use_marine = True if marine is None else bool(marine)
             use_tectonics = True if tectonics is None else bool(tectonics)
+        elif topology == "continent":
+            w = CONTINENT_WIDTH if width is None else width
+            h = CONTINENT_HEIGHT if height is None else height
+            pop0 = CONTINENT_INIT_POP if init_pop is None else init_pop
+            cap_pop = CONTINENT_MAX_POP if max_pop is None else max_pop
+            use_marine = True if marine is None else bool(marine)
+            use_tectonics = False if tectonics is None else bool(tectonics)
         else:
             w = TOROID_WIDTH if width is None else width
             h = TOROID_HEIGHT if height is None else height
@@ -1773,8 +2158,118 @@ class TerrariumWorld:
                         clade_id=clade_id,
                         genome=genome,
                         continent=cont,
+                        home_x=bx,
+                        home_y=by,
                     )
                 )
+        elif topology == "continent":
+            # Seed cohesive tribes across the vast supercontinent + isolated pioneers on outer islands!
+            # Archetypes emphasize herd grazers, swift nomads, social pack omnivores ("hyenas"),
+            # and powerful den-anchored apex hunters ("lions").
+            cont_archetypes = [
+                # Herd Grazer (gazelle/wildebeest-like cohesive herds)
+                {"speed": 0.36, "sense": 0.48, "diet": 0.12, "size": 0.46, "repro": 0.44, "explore": 0.32, "social": 0.78, "mut_rate": 0.34},
+                # Swift Plains Nomad (migratory herd runners)
+                {"speed": 0.74, "sense": 0.58, "diet": 0.15, "size": 0.36, "repro": 0.42, "explore": 0.64, "social": 0.66, "mut_rate": 0.36},
+                # Social Pack Omnivore/Scavenger (hyena-like cooperative packs)
+                {"speed": 0.56, "sense": 0.62, "diet": 0.56, "size": 0.50, "repro": 0.48, "explore": 0.50, "social": 0.80, "mut_rate": 0.38},
+                # Territorial Pride/Apex Hunter (lion-like powerful den-anchored hunters)
+                {"speed": 0.66, "sense": 0.72, "diet": 0.80, "size": 0.74, "repro": 0.54, "explore": 0.46, "social": 0.34, "mut_rate": 0.34},
+            ]
+            # Reserve ~15% of initial land population for outer satellite islands!
+            island_budget = min(max(10, pop0 // 6), max(10, len(world.island_specs) * 8))
+            mainland_pop = max(8, pop0 - island_budget)
+
+            # Seed 2 distinct regional hubs per biome so tribes start as real spatial clusters!
+            tribe_seeds: list[tuple[str, int, int, int, int]] = []  # (clade_id, cont, hx, hy, weight)
+            for cid in CONTINENT_IDS:
+                for a_idx, tmpl in enumerate(cont_archetypes):
+                    genome = {k: clamp(tmpl[k] + world.rng.gauss(0.0, 0.05)) for k in GENES}
+                    clade = world._register_clade(genome, parent_id=None, continent=cid)
+                    hx, hy = world._sample_fertile_spot(continent=cid)
+                    weight = (4, 3, 3, 2)[a_idx]
+                    tribe_seeds.append((clade.clade_id, cid, hx, hy, weight))
+
+            # Distribute mainland founders in tight initial clusters around their tribal home bases
+            weighted_tribes: list[tuple[str, int, int, int]] = []
+            for cid_s, cont_id, hx, hy, wt in tribe_seeds:
+                weighted_tribes.extend([(cid_s, cont_id, hx, hy)] * wt)
+
+            for i in range(mainland_pop):
+                clade_id, cont_id, hx, hy = weighted_tribes[i % len(weighted_tribes)]
+                base = world.clades[clade_id].founder_genome
+                genome = {k: clamp(base[k] + world.rng.gauss(0.0, 0.045)) for k in GENES}
+                # Spawn within 6 tiles of tribal hub so packs & herds begin cohesive
+                sx, sy = hx, hy
+                for _ in range(10):
+                    tx = max(1, min(w - 2, hx + world.rng.randint(-6, 6)))
+                    ty = max(1, min(h - 2, hy + world.rng.randint(-6, 6)))
+                    if world.region[ty * w + tx] != REGION_WATER:
+                        sx, sy = tx, ty
+                        break
+                dx, dy = world.rng.choice(MOORE_DIRS)
+                world.creatures.append(
+                    Creature(
+                        id=world._alloc_creature_id(),
+                        x=sx,
+                        y=sy,
+                        dx=dx,
+                        dy=dy,
+                        energy=44.0 + 40.0 * genome["size"],
+                        age=world.rng.randint(0, 20),
+                        gen=1,
+                        clade_id=clade_id,
+                        genome=genome,
+                        continent=cont_id,
+                        home_x=hx,
+                        home_y=hy,
+                    )
+                )
+
+            # Seed independent island clades on each outer satellite island!
+            per_isl = max(2, island_budget // max(1, len(world.island_specs)))
+            for ispec in world.island_specs:
+                icx, icy = int(round(ispec["cx"])), int(round(ispec["cy"]))
+                ibiome = int(ispec["biome"])
+                # Find walkable island tiles near (icx, icy)
+                isl_pts: list[tuple[int, int]] = []
+                rad = min(24, max(4, w // 18))
+                for dy_i in range(-rad, rad + 1):
+                    ty = icy + dy_i
+                    if not (1 <= ty < h - 1):
+                        continue
+                    for dx_i in range(-rad, rad + 1):
+                        tx = icx + dx_i
+                        if 1 <= tx < w - 1 and world.region[ty * w + tx] == ibiome:
+                            isl_pts.append((tx, ty))
+                if not isl_pts:
+                    continue
+                for a_idx in (0, 2):  # grazer + omnivore pioneers on each outer island
+                    tmpl = cont_archetypes[a_idx]
+                    genome = {k: clamp(tmpl[k] + world.rng.gauss(0.0, 0.06)) for k in GENES}
+                    clade = world._register_clade(genome, parent_id=None, continent=ibiome)
+                    hx, hy = world.rng.choice(isl_pts)
+                    for _ in range(max(1, per_isl // 2)):
+                        sx, sy = world.rng.choice(isl_pts)
+                        cg = {k: clamp(genome[k] + world.rng.gauss(0.0, 0.04)) for k in GENES}
+                        dx, dy = world.rng.choice(MOORE_DIRS)
+                        world.creatures.append(
+                            Creature(
+                                id=world._alloc_creature_id(),
+                                x=sx,
+                                y=sy,
+                                dx=dx,
+                                dy=dy,
+                                energy=42.0 + 36.0 * cg["size"],
+                                age=world.rng.randint(0, 18),
+                                gen=1,
+                                clade_id=clade.clade_id,
+                                genome=cg,
+                                continent=ibiome,
+                                home_x=hx,
+                                home_y=hy,
+                            )
+                        )
         else:
             founding_clades = max(4, min(10, pop0 // 5))
             clade_ids: list[str] = []
@@ -1834,14 +2329,14 @@ class TerrariumWorld:
         record_event: bool = True,
     ) -> dict[str, int]:
         """Awaken the marine ecosystem (kelp/plankton + ocean & coastal clades)."""
-        if self.topology != "archipelago":
-            raise ValueError("Marine ecosystem requires 'archipelago' topology")
+        if not self.has_ocean:
+            raise ValueError("Marine ecosystem requires 'archipelago' or 'continent' topology")
         if not self.water_indices:
             raise ValueError("Archipelago has no ocean tiles to seed")
 
         self.marine = True
         if marine_max_pop is not None:
-            self.marine_max_pop = max(4, int(marine_max_pop))
+            self.marine_max_pop = max(0, int(marine_max_pop))
 
         # Bloom ocean kelp forests & pelagic plankton proportional to marine_caps.
         for idx in self.water_indices:
@@ -1850,10 +2345,13 @@ class TerrariumWorld:
                 self.food[idx] = max(1, min(cap, int(round(cap * self.rng.uniform(0.58, 0.90)))))
 
         if init_pop is None:
-            if self.width == ARCHIPELAGO_WIDTH and self.height == ARCHIPELAGO_HEIGHT:
+            if self.topology == "archipelago" and self.width == ARCHIPELAGO_WIDTH and self.height == ARCHIPELAGO_HEIGHT:
                 pop_m = ARCHIPELAGO_MARINE_INIT_POP
+            elif self.topology == "continent" and self.width == CONTINENT_WIDTH and self.height == CONTINENT_HEIGHT:
+                pop_m = CONTINENT_MARINE_INIT_POP
             else:
-                pop_m = max(16, min(self.marine_max_pop // 2, int(round(len(self.water_indices) * 0.012))))
+                scaled = max(16, int(round(len(self.water_indices) * 0.012)))
+                pop_m = min(self.marine_max_pop // 2, scaled) if self.marine_max_pop > 0 else min(240, scaled)
         else:
             pop_m = max(0, int(init_pop))
 
@@ -2765,8 +3263,8 @@ class TerrariumWorld:
         return shannon_entropy(list(counts.values()))
 
     def continent_stats(self) -> dict[int, dict[str, Any]]:
-        """Per-continent population, guild counts, mean traits, and top clade (land fauna)."""
-        if self.topology != "archipelago":
+        """Per-continent/biome population, guild counts, mean traits, and top clade (land fauna)."""
+        if not self.has_ocean:
             return {}
         buckets: dict[int, list[Creature]] = {cid: [] for cid in CONTINENT_IDS}
         for c in self.creatures:
@@ -2811,8 +3309,8 @@ class TerrariumWorld:
         return out
 
     def continental_beta_diversity(self) -> float:
-        """Mean pairwise Euclidean genome divergence between populated continents."""
-        if self.topology != "archipelago":
+        """Mean pairwise Euclidean genome divergence between populated continents/biomes."""
+        if not self.has_ocean:
             return 0.0
         stats = self.continent_stats()
         active = [s["traits"] for s in stats.values() if s["pop"] >= 3]
@@ -2893,7 +3391,7 @@ class TerrariumWorld:
             "size": round(traits["size"], 3),
             "h_guild": round(h_g, 3),
         }
-        if self.topology == "archipelago":
+        if self.has_ocean:
             c_counts = {cid: 0 for cid in CONTINENT_IDS}
             for c in self.creatures:
                 if not c.alive or c.domain == "marine":
@@ -3093,7 +3591,7 @@ class TerrariumWorld:
         caps = self.food_caps
         m_caps = self.marine_caps
         region = self.region
-        is_arch = self.topology == "archipelago"
+        is_arch = self.has_ocean
         for idx, amount in list(self.carrion.items()):
             is_water = is_arch and region[idx] == REGION_WATER
             if is_water:
@@ -3140,7 +3638,7 @@ class TerrariumWorld:
         carrion_buckets: dict[tuple[int, int], list[int]] = {}
         if self.carrion:
             w = self.width
-            for idx in self.carrion:
+            for idx in sorted(self.carrion):
                 key = ((idx % w) // BUCKET_SIZE, (idx // w) // BUCKET_SIZE)
                 carrion_buckets.setdefault(key, []).append(idx)
         return buckets, tile_counts, carrion_buckets
@@ -3212,6 +3710,7 @@ class TerrariumWorld:
         is_toroid = self.topology == "toroid"
         w = self.width
         best_score = 0.0
+        best_idx = -1
         best_vec: tuple[float, float] | None = None
         visited_keys: set[tuple[int, int]] = set()
         for ox in range(-span, span + 1):
@@ -3237,11 +3736,52 @@ class TerrariumWorld:
                     dist = max(abs(dx), abs(dy))
                     if 0 < dist <= radius:
                         score = amount / dist
-                        if score > best_score:
+                        if score > best_score or (score == best_score and (best_idx < 0 or idx < best_idx)):
                             best_score = score
+                            best_idx = idx
                             inv = 1.0 / dist
                             best_vec = (dx * inv, dy * inv)
         return best_vec
+
+    def _indiv_strength(self, creature: Creature) -> float:
+        """Emergent individual combat strength from physique, diet, and stamina."""
+        g = creature.genome
+        e_frac = clamp(creature.energy / max(1.0, creature.max_energy), 0.15, 1.0)
+        return (0.32 + 1.35 * g["size"]) * (0.58 + 0.85 * g["diet"]) * (0.60 + 0.40 * e_frac)
+
+    def _is_near_home(self, creature: Creature) -> bool:
+        """True if creature is inside its anchored home-base den radius."""
+        dx, dy = self._delta(creature.x, creature.y, creature.home_x, creature.home_y)
+        return (dx * dx + dy * dy) <= (HOME_DEN_RADIUS * HOME_DEN_RADIUS)
+
+    def _group_power(
+        self,
+        focal: Creature,
+        pool: Sequence[tuple[Creature, int, int, int]],
+        max_dist: int = 4,
+    ) -> tuple[float, int]:
+        """Compute local clade team power (self + social-weighted nearby kin + home-turf bonus)."""
+        f_dom = focal.domain
+        base = self._indiv_strength(focal)
+        ally_power = 0.0
+        allies = 0
+        for other, _, _, _ in pool:
+            if not other.alive or other.id == focal.id or other.clade_id != focal.clade_id:
+                continue
+            o_dom = other.domain
+            if (f_dom == "land" and o_dom == "marine") or (f_dom == "marine" and o_dom == "land"):
+                continue
+            dx, dy = self._delta(focal.x, focal.y, other.x, other.y)
+            if max(abs(dx), abs(dy)) <= max_dist:
+                allies += 1
+                taper = 1.0 if allies <= 6 else 0.65
+                support = 0.18 + 0.82 * other.genome["social"]
+                ally_power += self._indiv_strength(other) * support * taper
+        total = base + ally_power
+        # Territorial/predatory clades gain home-turf defense advantage inside their den radius!
+        if focal.genome["diet"] > 0.50 and self._is_near_home(focal):
+            total *= 1.30
+        return total, allies
 
     def _choose_direction(
         self,
@@ -3257,13 +3797,14 @@ class TerrariumWorld:
         plant_w = ((1.0 - diet) ** 1.30) if diet <= 0.65 else 0.0
         hunt_w = diet ** 1.35
         scav_w = math.exp(-((diet - 0.56) / 0.28) ** 2) if diet >= 0.24 else 0.0
-        soc_pref = (g["social"] - 0.5) * 2.0  # -1 solitary .. +1 herding
+        soc = g["social"]
+        soc_pref = (soc - 0.5) * 2.0  # -1 solitary .. +1 herding
 
         w = self.width
         h = self.height
         cx, cy = creature.x, creature.y
         food = self.food
-        is_arch = self.topology == "archipelago"
+        is_arch = self.has_ocean
         region = self.region
 
         # Stay put when sitting on rich browse/kelp (for herbivores/drifters) or fresh carrion
@@ -3278,7 +3819,6 @@ class TerrariumWorld:
 
         # 1. Flora / kelp-plankton gradient sensing (check immediate walkable ring + sense-radius ring).
         if plant_w > 0.14:
-            # Slow grazers & drifters appreciate staying on rich patches; nomads/swimmers range further.
             stay_bias = 1.18 + 0.45 * (1.0 - g["speed"])
             best_score = here_food * stay_bias
             best_dx, best_dy = 0, 0
@@ -3310,54 +3850,150 @@ class TerrariumWorld:
                 vx += cvec[0] * 2.1 * scav_w
                 vy += cvec[1] * 2.1 * scav_w
 
-        # 3. Sociality/shoaling, threat avoidance, and prey pursuit (medium-compatible only).
-        nearest_prey_dist = 999
+        # 3. Structured Sociality, Herd Huddles, Pack Rally, Threat Assessment & Prey Selection.
+        my_power, my_allies = self._group_power(creature, nearby, max_dist=4)
+        # Tally local clade power & counts among nearby creatures for fast force-ratio checks
+        clade_local_power: dict[str, float] = {}
+        clade_local_count: dict[str, int] = {}
+        kin_vx = 0.0
+        kin_vy = 0.0
+        kin_cnt = 0
+        alert_vx = 0.0
+        alert_vy = 0.0
+        alert_cnt = 0
+
+        for other, dx, dy, dist in nearby:
+            o_dom = other.domain
+            if (c_dom == "land" and o_dom == "marine") or (c_dom == "marine" and o_dom == "land"):
+                continue
+            ocid = other.clade_id
+            ostrength = self._indiv_strength(other) * (0.35 + 0.65 * other.genome["social"])
+            clade_local_power[ocid] = clade_local_power.get(ocid, 0.0) + ostrength
+            clade_local_count[ocid] = clade_local_count.get(ocid, 0) + 1
+            if ocid == creature.clade_id:
+                inv = 1.0 / max(1.0, float(dist))
+                kin_vx += dx * inv
+                kin_vy += dy * inv
+                kin_cnt += 1
+                if other.alert > 0:
+                    alert_vx += dx * inv
+                    alert_vy += dy * inv
+                    alert_cnt += 1
+
+        nearest_prey_score = 1e9
         prey_vec = (0.0, 0.0)
         threat_near = False
+        max_threat_power = 0.0
+        threat_evade_x = 0.0
+        threat_evade_y = 0.0
+
         for other, dx, dy, dist in nearby:
             o_dom = other.domain
             if (c_dom == "land" and o_dom == "marine") or (c_dom == "marine" and o_dom == "land"):
                 continue
             inv = 1.0 / max(1.0, float(dist))
-            # Evade larger/stronger predators from other clades.
-            if (
-                other.genome["diet"] > 0.54
-                and other.clade_id != creature.clade_id
-                and other.genome["size"] + 0.20 >= g["size"]
-                and diet < 0.72
-            ):
-                vx -= dx * inv * 2.5
-                vy -= dy * inv * 2.5
+            ocid = other.clade_id
+            other_team_p = clade_local_power.get(ocid, self._indiv_strength(other))
+
+            # Assess hostile threat: predators from other clades, or stronger rival packs!
+            is_pred_threat = (
+                other.genome["diet"] > 0.50
+                and ocid != creature.clade_id
+                and (
+                    (other.genome["size"] + 0.22 >= g["size"] and diet < 0.72)
+                    or (other_team_p > my_power * 1.15 and other.genome["diet"] >= 0.44)
+                )
+            )
+            if is_pred_threat:
                 threat_near = True
+                if other_team_p > max_threat_power:
+                    max_threat_power = other_team_p
+                threat_evade_x -= dx * inv
+                threat_evade_y -= dy * inv
                 continue
 
-            # Chase valid prey if carnivorous/omnivorous/benthic/leviathan and hungry.
+            # Chase valid prey (or weaker rival predator) if carnivorous/omnivorous and hungry.
+            # Prefer isolated stragglers and avoid suicidally charging superior herds/packs!
             if (
                 hunt_w > 0.20
                 and creature.energy < creature.max_energy * 0.86
-                and other.clade_id != creature.clade_id
-                and other.genome["size"] <= g["size"] + 0.24
-                and (other.genome["diet"] < 0.65 or g["size"] > other.genome["size"] + 0.10)
+                and ocid != creature.clade_id
+                and other.genome["size"] <= g["size"] + 0.24 + (0.14 if my_allies >= 2 else 0.0)
+                and (other.genome["diet"] < 0.65 or g["size"] > other.genome["size"] + 0.10 or my_power > other_team_p * 1.15)
             ):
                 if diet <= 0.62:
-                    # Omnivores & benthic feeders chase weakened or smaller targets
-                    if not (other.energy < other.max_energy * 0.58 or other.genome["size"] < g["size"] - 0.10):
+                    # Omnivores & benthic feeders chase weakened, smaller, or pack-outnumbered targets
+                    if not (
+                        other.energy < other.max_energy * 0.58
+                        or other.genome["size"] < g["size"] - 0.10
+                        or (my_allies >= 2 and my_power > other_team_p * 1.25)
+                    ):
                         continue
-                if dist < nearest_prey_dist:
-                    nearest_prey_dist = dist
+                # Deterrence: don't charge straight into a far stronger herd/pack unless starving!
+                if other_team_p > my_power * 1.32 and creature.energy > creature.max_energy * 0.30:
+                    threat_near = True
+                    if other_team_p > max_threat_power:
+                        max_threat_power = other_team_p
+                    threat_evade_x -= dx * inv * 0.6
+                    threat_evade_y -= dy * inv * 0.6
+                    continue
+                # Prefer close, isolated targets (stragglers on herd outskirts!)
+                eff_dist = dist + 1.35 * max(0, clade_local_count.get(ocid, 1) - 1)
+                if eff_dist < nearest_prey_score:
+                    nearest_prey_score = eff_dist
                     prey_vec = (dx * inv, dy * inv)
 
             # Kin/same-guild herding or shoaling vs territoriality.
-            if other.clade_id == creature.clade_id or other.guild == creature.guild:
-                vx += dx * inv * 0.42 * soc_pref
-                vy += dy * inv * 0.42 * soc_pref
+            if ocid == creature.clade_id:
+                vx += dx * inv * 0.55 * soc_pref
+                vy += dy * inv * 0.55 * soc_pref
+            elif other.guild == creature.guild:
+                vx += dx * inv * 0.28 * soc_pref
+                vy += dy * inv * 0.28 * soc_pref
 
-        if nearest_prey_dist < 999:
+        # Apply threat response: herd huddle/stand-ground vs flight vs home-base tactical retreat!
+        outnumbered = threat_near and (max_threat_power > my_power * 1.15)
+        if threat_near:
+            if diet < 0.42 and soc >= 0.50 and kin_cnt > 0:
+                # Defensive herd huddle: pull tightly toward herd-mates instead of scattering!
+                vx += (kin_vx / kin_cnt) * (1.70 * soc)
+                vy += (kin_vy / kin_cnt) * (1.70 * soc)
+                if my_power >= max_threat_power * 1.22:
+                    # Confident large herd stands its ground against lone predator!
+                    vx += threat_evade_x * 0.45
+                    vy += threat_evade_y * 0.45
+                else:
+                    vx += threat_evade_x * 1.95
+                    vy += threat_evade_y * 1.95
+            else:
+                vx += threat_evade_x * 2.45
+                vy += threat_evade_y * 2.45
+
+        # Pack rally: social hunters/omnivores converge when a pack-mate is in combat/alert!
+        if diet >= 0.40 and soc >= 0.48 and alert_cnt > 0 and not outnumbered:
+            vx += (alert_vx / alert_cnt) * (1.55 * soc)
+            vy += (alert_vy / alert_cnt) * (1.55 * soc)
+
+        # Home-base den anchoring & tactical retreat (independent apex hunters / prides!)
+        if diet > 0.52 and (creature.home_x != cx or creature.home_y != cy):
+            hdx, hdy = self._delta(cx, cy, creature.home_x, creature.home_y)
+            hdist = math.hypot(hdx, hdy)
+            if hdist > 1.0:
+                if outnumbered or (creature.alert > 0 and creature.energy < creature.max_energy * 0.58):
+                    # Tactical standoff retreat to home base where pride/turf defends!
+                    vx += (hdx / hdist) * 2.35
+                    vy += (hdy / hdist) * 2.35
+                elif diet > 0.58 and hdist > 22.0 and creature.energy > creature.max_energy * 0.58:
+                    # Gentle territorial tether keeps pride anchored around its home range
+                    vx += (hdx / hdist) * 0.58
+                    vy += (hdy / hdist) * 0.58
+
+        if nearest_prey_score < 1e9 and not outnumbered:
             vx += prey_vec[0] * 2.75 * hunt_w
             vy += prey_vec[1] * 2.75 * hunt_w
 
         # If sitting on a strong resource (or satiated predator) with no threat, prefer resting/feeding!
-        if not threat_near and nearest_prey_dist == 999:
+        if not threat_near and nearest_prey_score >= 1e9:
             if scav_w > 0.35 and here_carrion >= 3.0 and creature.energy < creature.max_energy * 0.90:
                 return 0, 0
             if plant_w > 0.30 and here_food >= 10 and g["speed"] < 0.55 and self.rng.random() < (0.65 - 0.6 * g["explore"]):
@@ -3384,7 +4020,7 @@ class TerrariumWorld:
         dx_out = 1 if vx > 0.18 else (-1 if vx < -0.18 else 0)
         dy_out = 1 if vy > 0.18 else (-1 if vy < -0.18 else 0)
 
-        # In archipelago mode, if desired heading crosses an impassable shoreline/deep boundary,
+        # In ocean topologies, if desired heading crosses an impassable shoreline/deep boundary,
         # pick the closest legal angular neighbor (prevents bonking into coastlines).
         if is_arch and self._step_coord(cx, cy, dx_out, dy_out, aq) is None:
             best_alt = (0, 0)
@@ -3401,7 +4037,7 @@ class TerrariumWorld:
 
     def _recycle_biomass(self, x: int, y: int, amount: int) -> None:
         idx = y * self.width + x
-        if self.topology == "archipelago" and self.region[idx] == REGION_WATER:
+        if self.has_ocean and self.region[idx] == REGION_WATER:
             if not self.marine:
                 return
             cap = max(self.marine_caps[idx], min(MAX_FOOD, self.food[idx] + amount))
@@ -3436,7 +4072,7 @@ class TerrariumWorld:
             if self.food[idx] < cap // 2:
                 self.food[idx] = max(self.food[idx], int(cap * 0.65))
 
-        spores_to_spawn = min(28, max(12, self.max_pop // 16))
+        spores_to_spawn = min(28, max(12, (self.max_pop // 16) if self.max_pop > 0 else 28))
         templates = list(self.spore_bank)
         if not templates:
             templates = [
@@ -3449,7 +4085,7 @@ class TerrariumWorld:
             base = templates[i % len(templates)]
             genome = {k: clamp(base[k] + self.rng.gauss(0.0, 0.10)) for k in GENES}
             genome["diet"] = min(genome["diet"], 0.52)
-            cont = CONTINENT_IDS[i % len(CONTINENT_IDS)] if self.topology == "archipelago" else 0
+            cont = CONTINENT_IDS[i % len(CONTINENT_IDS)] if self.has_ocean else 0
             clade = self._register_clade(genome, parent_id=None, continent=cont, aquatic=0.0)
             x, y = self._sample_fertile_spot(continent=cont if cont else None)
             dx, dy = self.rng.choice(MOORE_DIRS)
@@ -3467,6 +4103,8 @@ class TerrariumWorld:
                     genome=genome,
                     continent=cont,
                     aquatic=0.0,
+                    home_x=x,
+                    home_y=y,
                 )
             )
         evt = {"type": "reseed", "tick": self.tick, "count": spores_to_spawn}
@@ -3483,7 +4121,7 @@ class TerrariumWorld:
             if self.food[idx] < cap // 2:
                 self.food[idx] = max(self.food[idx], int(cap * 0.65))
 
-        spores_to_spawn = min(20, max(10, self.marine_max_pop // 16))
+        spores_to_spawn = min(20, max(10, (self.marine_max_pop // 16) if self.marine_max_pop > 0 else 20))
         templates = list(self.marine_spore_bank)
         if not templates:
             templates = [
@@ -3567,7 +4205,7 @@ class TerrariumWorld:
         newborns: list[Creature] = []
         land_pop_cur = sum(1 for c in self.creatures if c.domain == "land")
         marine_pop_cur = sum(1 for c in self.creatures if c.domain != "land")
-        is_arch = self.topology == "archipelago"
+        is_arch = self.has_ocean
         region = self.region
         water_depth = self.water_depth
         land_depth = self.land_depth
@@ -3579,6 +4217,8 @@ class TerrariumWorld:
 
             g = c.genome
             c.age += 1
+            if c.alert > 0:
+                c.alert -= 1
             size = g["size"]
             speed = g["speed"]
             sense = g["sense"]
@@ -3677,6 +4317,8 @@ class TerrariumWorld:
             hunt_eff = diet ** 1.65
             gut_factor = 1.0 - 0.25 * (diet ** 1.35)
             rest_factor = 0.78 if steps_taken == 0 else 1.0
+            if steps_taken == 0 and diet > 0.52 and self._is_near_home(c):
+                rest_factor *= 0.90  # sheltered den rest efficiency
             amph_factor = 1.16 if c_dom == "amphibious" else 1.0
 
             if in_water:
@@ -3748,9 +4390,10 @@ class TerrariumWorld:
                         if in_water or c_dom == "marine":
                             report.marine_scavenge_meals += 1
 
-            # 5. Predation (medium-compatible: land vs land, water vs water, amphibians bridge shore):
+            # 5. Predation, Herd Counter-Mobbing, Pack Hunting & Territorial Standoffs (v5.0):
             if diet >= 0.36 and c.energy < c.max_energy * 0.86:
                 is_hunter = diet > 0.62
+                att_power, att_allies = self._group_power(c, nearby, max_dist=3)
                 prey_target: Creature | None = None
                 best_prey_score = -1e9
                 for other, _, _, _ in nearby:
@@ -3765,56 +4408,108 @@ class TerrariumWorld:
                     if other.clade_id == c.clade_id:
                         continue
                     if is_hunter:
-                        if other.genome["size"] > size + 0.24:
+                        if other.genome["size"] > size + 0.24 + (0.14 if att_allies >= 2 else 0.0):
                             continue
                     else:
                         weak = other.energy < other.max_energy * 0.58
                         smaller = other.genome["size"] < size - 0.10
-                        if not (weak or smaller):
+                        pack_edge = att_allies >= 2 and other.genome["size"] <= size + 0.16
+                        if not (weak or smaller or pack_edge):
                             continue
-                    score = (other.energy + 12.0 * other.genome["size"]) - 30.0 * other.genome["diet"]
+                    score = (other.energy + 12.0 * other.genome["size"]) - 24.0 * other.genome["diet"]
                     if score > best_prey_score:
                         best_prey_score = score
                         prey_target = other
 
                 if prey_target is not None:
-                    c.energy -= 0.65  # lunge stamina cost
-                    prey_agility = clamp(prey_target.genome["speed"] - 0.24 * prey_target.genome["size"], 0.05, 1.0)
-                    allies = sum(
-                        1
-                        for other, _, _, _ in nearby
-                        if other.alive
-                        and other.id != prey_target.id
-                        and other.clade_id == prey_target.clade_id
-                        and max(abs(self._delta(prey_target.x, prey_target.y, other.x, other.y)[0]),
-                                abs(self._delta(prey_target.x, prey_target.y, other.x, other.y)[1])) <= 3
-                    )
-                    herd_defense = min(0.26, 0.065 * allies) if prey_target.genome["social"] > 0.5 else 0.0
-                    ambush_bonus = 0.14 if (steps_taken == 0 or drag_here >= 0.25) else 0.0
-                    size_adv = size - prey_target.genome["size"]
-                    agil_adv = agility - prey_agility
-                    capture_prob = clamp(
-                        0.32 + 0.50 * hunt_eff + 0.36 * size_adv + 0.32 * agil_adv + ambush_bonus - herd_defense,
-                        0.12,
-                        0.88,
-                    )
-                    if self.rng.random() < capture_prob:
-                        prey_target.alive = False
-                        if prey_target.domain == "land":
-                            land_pop_cur -= 1
-                        else:
-                            marine_pop_cur -= 1
-                        c.kills += 1
-                        prey_biomass = 14.0 + 13.0 * prey_target.genome["size"] + 0.68 * max(0.0, prey_target.energy)
-                        gain = prey_biomass * (0.58 + 0.44 * hunt_eff)
-                        c.energy += gain
-                        # Leave scraps as carrion / marine snow & recycle trace nutrients
-                        self._deposit_carrion(prey_target.x, prey_target.y, 4.0 + 6.0 * prey_target.genome["size"])
-                        self._recycle_biomass(prey_target.x, prey_target.y, 1)
+                    def_power, def_allies = self._group_power(prey_target, nearby, max_dist=3)
+                    force_ratio = att_power / max(0.25, def_power)
+                    is_rival_clash = prey_target.genome["diet"] >= 0.42
+
+                    # Standoff deterrence: outnumbered attacker backs off instead of suiciding!
+                    if force_ratio < 0.62 and c.energy > c.max_energy * 0.28:
+                        c.alert = 5
+                        prey_target.alert = max(prey_target.alert, 3)
+                        self.total_standoffs += 1
                         if report is not None:
-                            report.predation_kills += 1
-                            if in_water or c_dom == "marine":
-                                report.marine_predation_kills += 1
+                            report.standoffs += 1
+                    else:
+                        c.energy -= 0.65  # lunge stamina cost
+                        prey_agility = clamp(prey_target.genome["speed"] - 0.24 * prey_target.genome["size"], 0.05, 1.0)
+                        pack_bonus = min(0.22, 0.08 * att_allies) if (att_allies >= 1 and g["social"] > 0.35) else 0.0
+                        force_term = clamp((force_ratio - 1.0) * 0.72, -0.78, 0.32)
+                        ambush_bonus = 0.14 if (steps_taken == 0 or drag_here >= 0.25) else 0.0
+                        size_adv = size - prey_target.genome["size"]
+                        agil_adv = agility - prey_agility
+                        capture_prob = clamp(
+                            0.32 + 0.46 * hunt_eff + 0.30 * size_adv + 0.28 * agil_adv
+                            + ambush_bonus + pack_bonus + force_term,
+                            0.02,
+                            0.88,
+                        )
+                        if self.rng.random() < capture_prob:
+                            prey_target.alive = False
+                            if prey_target.domain == "land":
+                                land_pop_cur -= 1
+                            else:
+                                marine_pop_cur -= 1
+                            c.kills += 1
+                            prey_biomass = 14.0 + 13.0 * prey_target.genome["size"] + 0.68 * max(0.0, prey_target.energy)
+                            gain = prey_biomass * (0.58 + 0.44 * hunt_eff)
+                            c.energy += gain
+                            # Pack kills leave richer shared carrion for assisting pack-mates!
+                            scrap = (
+                                (7.5 + 9.5 * prey_target.genome["size"])
+                                if att_allies >= 1
+                                else (4.0 + 6.0 * prey_target.genome["size"])
+                            )
+                            self._deposit_carrion(prey_target.x, prey_target.y, scrap)
+                            self._recycle_biomass(prey_target.x, prey_target.y, 1)
+                            # Slowly drift territorial home base toward successful hunting ground if far
+                            if diet > 0.54:
+                                hdx, hdy = self._delta(c.home_x, c.home_y, c.x, c.y)
+                                if abs(hdx) + abs(hdy) > 16:
+                                    nhx = c.home_x + (1 if hdx > 0 else (-1 if hdx < 0 else 0))
+                                    nhy = c.home_y + (1 if hdy > 0 else (-1 if hdy < 0 else 0))
+                                    if self._is_walkable(nhx, nhy, aq):
+                                        c.home_x, c.home_y = nhx, nhy
+                            if report is not None:
+                                report.predation_kills += 1
+                                if in_water or c_dom == "marine":
+                                    report.marine_predation_kills += 1
+                            if att_allies >= 1:
+                                self.total_pack_kills += 1
+                                if report is not None:
+                                    report.pack_kills += 1
+                            if is_rival_clash:
+                                self.total_skirmishes += 1
+                                if report is not None:
+                                    report.skirmishes += 1
+                        else:
+                            # Failed lunge: cohesive herd or rival pack counter-strikes!
+                            if def_allies >= 2 or force_ratio < 0.85 or is_rival_clash:
+                                counter_dmg = (
+                                    4.5
+                                    + 3.6 * min(5, def_allies) * (0.45 + 0.55 * prey_target.genome["social"])
+                                    + (3.5 * prey_target.genome["size"] if is_rival_clash else 0.0)
+                                )
+                                c.energy -= counter_dmg
+                                c.alert = 6
+                                prey_target.alert = max(prey_target.alert, 4)
+                                # Rally nearby kin of the defender
+                                for other, _, _, _ in nearby:
+                                    if other.alive and other.clade_id == prey_target.clade_id:
+                                        odx, ody = self._delta(prey_target.x, prey_target.y, other.x, other.y)
+                                        if max(abs(odx), abs(ody)) <= 4:
+                                            other.alert = max(other.alert, 4)
+                                if is_rival_clash:
+                                    self.total_skirmishes += 1
+                                    if report is not None:
+                                        report.skirmishes += 1
+                                else:
+                                    self.total_herd_repels += 1
+                                    if report is not None:
+                                        report.herd_repels += 1
 
             # Clamp energy store to body capacity.
             max_e = c.max_energy
@@ -3845,9 +4540,9 @@ class TerrariumWorld:
             # 8. Asexual budding with mutation, aquatic drift & speciation check.
             repro_thresh = max_e * (0.48 + 0.36 * g["repro"])
             has_room = (
-                land_pop_cur < self.max_pop
+                (self.max_pop == 0 or land_pop_cur < self.max_pop)
                 if c_dom == "land"
-                else marine_pop_cur < self.marine_max_pop
+                else (self.marine_max_pop == 0 or marine_pop_cur < self.marine_max_pop)
             )
             if c.energy >= repro_thresh and c.age >= 14 and has_room:
                 child_energy = c.energy * 0.43
@@ -3919,6 +4614,14 @@ class TerrariumWorld:
                             if report is not None:
                                 report.habitat_shifts.append(hevt)
 
+                # Pride/den continuity: same-clade children near parent's home inherit the den;
+                # new species or far dispersers establish their own home base!
+                hd_x, hd_y = self._delta(sx, sy, c.home_x, c.home_y)
+                keep_home = (
+                    clade_id == c.clade_id
+                    and child_genome["diet"] > 0.50
+                    and (hd_x * hd_x + hd_y * hd_y) <= 26 * 26
+                )
                 child = Creature(
                     id=self._alloc_creature_id(),
                     x=sx,
@@ -3932,6 +4635,8 @@ class TerrariumWorld:
                     genome=child_genome,
                     continent=cur_cont,
                     aquatic=child_aq,
+                    home_x=(c.home_x if keep_home else sx),
+                    home_y=(c.home_y if keep_home else sy),
                 )
                 newborns.append(child)
                 if child_dom == "land":
@@ -4033,6 +4738,18 @@ class TerrariumWorld:
         if self.tectonics and self.tectonics_state is not None:
             d["tectonics"] = True
             d["tectonics_state"] = self.tectonics_state.to_dict()
+        if (
+            self.total_standoffs
+            or self.total_herd_repels
+            or self.total_pack_kills
+            or self.total_skirmishes
+        ):
+            d["social_stats"] = {
+                "standoffs": self.total_standoffs,
+                "herd_repels": self.total_herd_repels,
+                "pack_kills": self.total_pack_kills,
+                "skirmishes": self.total_skirmishes,
+            }
         return d
 
     @classmethod
@@ -4061,6 +4778,11 @@ class TerrariumWorld:
         world.next_clade_num = int(data["next_clade_num"])
         world.total_crossings = int(data.get("total_crossings", 0))
         world.total_amphibious_crossings = int(data.get("total_amphibious_crossings", 0))
+        sstats = data.get("social_stats") or {}
+        world.total_standoffs = int(sstats.get("standoffs", 0))
+        world.total_herd_repels = int(sstats.get("herd_repels", 0))
+        world.total_pack_kills = int(sstats.get("pack_kills", 0))
+        world.total_skirmishes = int(sstats.get("skirmishes", 0))
         world.rng.setstate(rng_state_from_json(data["rng_state"]))
         world.food = decode_food(data["food"], world.width, world.height)
         world.carrion = {int(pair[0]): float(pair[1]) for pair in data.get("carrion", [])}
@@ -4091,19 +4813,363 @@ class TerrariumWorld:
 
 
 # ---------------------------------------------------------------------------
-# Braille, Heatmap & Phylogeny Renderers
+# Terminal-Aware Viewport, Braille, Heatmap & Phylogeny Renderers (v5.0)
 # ---------------------------------------------------------------------------
+
+@dataclass
+class Viewport:
+    """Camera window mapping world tile coordinates into terminal character cells."""
+    x0: float
+    y0: float
+    view_w: float
+    view_h: float
+    cols: int
+    rows: int
+    zoom: float
+
+    def is_full_native(self, world: TerrariumWorld) -> bool:
+        return (
+            abs(self.zoom - 1.0) < 1e-6
+            and abs(self.x0) < 1e-6
+            and abs(self.y0) < 1e-6
+            and self.cols == (world.width + 1) // 2
+            and self.rows == (world.height + 3) // 4
+        )
+
+
+def _visible_len(text: str) -> int:
+    return len(ANSI_RE.sub("", text))
+
+
+def _clip_ansi(text: str, max_cols: int) -> str:
+    """Clip a possibly ANSI-colored line to at most `max_cols` visible columns."""
+    if max_cols <= 0 or _visible_len(text) <= max_cols:
+        return text
+    out: list[str] = []
+    vis = 0
+    i = 0
+    n = len(text)
+    has_ansi = False
+    limit = max(1, max_cols - 1)
+    while i < n and vis < limit:
+        if text[i] == "\033":
+            m = ANSI_RE.match(text, i)
+            if m:
+                out.append(m.group(0))
+                has_ansi = True
+                i = m.end()
+                continue
+        out.append(text[i])
+        vis += 1
+        i += 1
+    out.append("…")
+    if has_ansi:
+        out.append(ANSI_RESET)
+    return "".join(out)
+
+
+def parse_center_arg(spec: str | None) -> tuple[float, float] | None:
+    if not spec:
+        return None
+    parts = spec.replace(":", ",").split(",")
+    if len(parts) != 2:
+        raise ValueError(f"Invalid --center {spec!r}; expected X,Y (e.g. 256,128)")
+    return float(parts[0].strip()), float(parts[1].strip())
+
+
+def resolve_clade_center(world: TerrariumWorld, clade_query: str) -> tuple[float, float] | None:
+    """Find the mean (x, y) centroid of a living clade (exact or prefix match)."""
+    q = clade_query.strip().lower()
+    if not q:
+        return None
+    exact = [c for c in world.creatures if c.alive and c.clade_id.lower() == q]
+    members = exact or [c for c in world.creatures if c.alive and c.clade_id.lower().startswith(q)]
+    if not members:
+        return None
+    return (
+        sum(c.x for c in members) / len(members),
+        sum(c.y for c in members) / len(members),
+    )
+
+
+def compute_viewport(
+    world: TerrariumWorld,
+    zoom: float | None = None,
+    center: tuple[float, float] | None = None,
+    cols: int | None = None,
+    rows: int | None = None,
+    fit: bool = False,
+    hud_rows: int = 11,
+) -> Viewport:
+    """Compute a wrap-safe terminal Viewport for macro overview or coordinate zoom-in."""
+    nat_cols = (world.width + 1) // 2
+    nat_rows = (world.height + 3) // 4
+
+    if not fit and zoom is None and center is None and cols is None and rows is None:
+        return Viewport(
+            x0=0.0,
+            y0=0.0,
+            view_w=float(world.width),
+            view_h=float(world.height),
+            cols=nat_cols,
+            rows=nat_rows,
+            zoom=1.0,
+        )
+
+    term_size = shutil.get_terminal_size(fallback=(100, 34))
+    max_cols = max(20, cols if cols is not None else (term_size.columns - 2))
+    max_rows = max(6, rows if rows is not None else (term_size.lines - hud_rows))
+
+    if zoom is None:
+        # Auto-fit: stay exact 1:1 if world fits inside window; otherwise macro zoom-out!
+        if nat_cols <= max_cols and nat_rows <= max_rows:
+            eff_zoom = 1.0
+            out_cols = nat_cols
+            out_rows = nat_rows
+        else:
+            eff_zoom = min((max_cols * 2.0) / world.width, (max_rows * 4.0) / world.height)
+            eff_zoom = max(0.05, min(1.0, eff_zoom))
+            out_cols = max(12, min(max_cols, int(math.ceil((world.width * eff_zoom) / 2.0))))
+            out_rows = max(6, min(max_rows, int(math.ceil((world.height * eff_zoom) / 4.0))))
+    else:
+        eff_zoom = clamp(float(zoom), 0.05, 8.0)
+        if cols is not None:
+            out_cols = max(12, cols)
+        else:
+            out_cols = max(12, min(max_cols, int(math.ceil((world.width * eff_zoom) / 2.0))))
+        if rows is not None:
+            out_rows = max(6, rows)
+        else:
+            out_rows = max(6, min(max_rows, int(math.ceil((world.height * eff_zoom) / 4.0))))
+
+    view_w = min(float(world.width), (out_cols * 2.0) / eff_zoom)
+    view_h = min(float(world.height), (out_rows * 4.0) / eff_zoom)
+    cx = (world.width * 0.5) if center is None else float(center[0])
+    cy = (world.height * 0.5) if center is None else float(center[1])
+    x0 = clamp(cx - view_w * 0.5, 0.0, max(0.0, world.width - view_w))
+    y0 = clamp(cy - view_h * 0.5, 0.0, max(0.0, world.height - view_h))
+    return Viewport(
+        x0=x0,
+        y0=y0,
+        view_w=view_w,
+        view_h=view_h,
+        cols=out_cols,
+        rows=out_rows,
+        zoom=eff_zoom,
+    )
+
 
 def render_braille_grid(
     world: TerrariumWorld,
     use_color: bool = True,
     ascii_mode: bool = False,
+    viewport: Viewport | None = None,
 ) -> list[str]:
     """Render continents, ocean kelp/plankton, flora & land/marine creatures onto 2x4 Braille."""
+    is_arch = world.has_ocean
+    has_marine = world.marine
+    prio_map = {g: i for i, g in enumerate(GUILD_PRIORITY)}
+
+    # Zoomed / fitted viewport path (O(cols * rows + creatures) — fast even on 1024x512!)
+    if viewport is not None and not viewport.is_full_native(world):
+        cols = viewport.cols
+        rows = viewport.rows
+        sub_w = cols * 2
+        sub_h = rows * 4
+        x0 = viewport.x0
+        y0 = viewport.y0
+        step_x = viewport.view_w / max(1, sub_w)
+        step_y = viewport.view_h / max(1, sub_h)
+        inv_sx = 1.0 / max(1e-9, step_x)
+        inv_sy = 1.0 / max(1e-9, step_y)
+
+        creature_mask = [[0] * cols for _ in range(rows)]
+        creature_prio = [[99] * cols for _ in range(rows)]
+        flora_mask = [[0] * cols for _ in range(rows)]
+        flora_sum = [[0.0] * cols for _ in range(rows)]
+        kelp_mask = [[0] * cols for _ in range(rows)]
+        shelf_cell = [[False] * cols for _ in range(rows)]
+        land_mask = [[0] * cols for _ in range(rows)]
+        coast_mask = [[0] * cols for _ in range(rows)]
+        bridge_mask = [[0] * cols for _ in range(rows)]
+        orogen_mask = [[0] * cols for _ in range(rows)]
+
+        stamp = 2 if viewport.zoom >= 1.65 else 1
+        x1 = x0 + viewport.view_w
+        y1 = y0 + viewport.view_h
+        for c in world.creatures:
+            if not c.alive:
+                continue
+            if not (x0 <= c.x < x1 and y0 <= c.y < y1):
+                continue
+            px = int((c.x - x0) * inv_sx)
+            py = int((c.y - y0) * inv_sy)
+            p = prio_map[c.guild]
+            for sy_s in range(stamp):
+                ppy = py + sy_s
+                if ppy < 0 or ppy >= sub_h:
+                    continue
+                cy = ppy >> 2
+                by = ppy & 3
+                for sx_s in range(stamp):
+                    ppx = px + sx_s
+                    if ppx < 0 or ppx >= sub_w:
+                        continue
+                    cx = ppx >> 1
+                    creature_mask[cy][cx] |= BRAILLE_BITS[by][ppx & 1]
+                    if p < creature_prio[cy][cx]:
+                        creature_prio[cy][cx] = p
+
+        w = world.width
+        h = world.height
+        food = world.food
+        region = world.region
+        depth = world.water_depth
+        macro_out = step_x > 1.25 or step_y > 1.25
+
+        for py in range(sub_h):
+            cy = py >> 2
+            by = py & 3
+            wy0 = int(y0 + py * step_y)
+            if wy0 < 0:
+                wy0 = 0
+            elif wy0 >= h:
+                wy0 = h - 1
+            wy1 = min(h - 1, int(y0 + (py + 0.85) * step_y)) if macro_out else wy0
+            row_off0 = wy0 * w
+            row_off1 = wy1 * w
+            for px in range(sub_w):
+                cx = px >> 1
+                bit = BRAILLE_BITS[by][px & 1]
+                wx0 = int(x0 + px * step_x)
+                if wx0 < 0:
+                    wx0 = 0
+                elif wx0 >= w:
+                    wx0 = w - 1
+                wx1 = min(w - 1, int(x0 + (px + 0.85) * step_x)) if macro_out else wx0
+
+                idx = row_off0 + wx0
+                reg = region[idx] if is_arch else REGION_VERDANT
+                if macro_out and is_arch:
+                    # Sample 4 footprint corners so slender bridges, peaks & coastlines never vanish!
+                    r_a = reg
+                    r_b = region[row_off0 + wx1]
+                    r_c = region[row_off1 + wx0]
+                    r_d = region[row_off1 + wx1]
+                    has_w = (r_a == REGION_WATER or r_b == REGION_WATER or r_c == REGION_WATER or r_d == REGION_WATER)
+                    has_l = (r_a != REGION_WATER or r_b != REGION_WATER or r_c != REGION_WATER or r_d != REGION_WATER)
+                    if r_a == REGION_OROGEN or r_b == REGION_OROGEN or r_c == REGION_OROGEN or r_d == REGION_OROGEN:
+                        orogen_mask[cy][cx] |= bit
+                        land_mask[cy][cx] |= bit
+                        continue
+                    if r_a == REGION_BRIDGE or r_b == REGION_BRIDGE or r_c == REGION_BRIDGE or r_d == REGION_BRIDGE:
+                        bridge_mask[cy][cx] |= bit
+                        land_mask[cy][cx] |= bit
+                        continue
+                    if has_w and has_l:
+                        coast_mask[cy][cx] |= bit
+                        land_mask[cy][cx] |= bit
+                    elif has_l:
+                        land_mask[cy][cx] |= bit
+                    else:
+                        if has_marine:
+                            lvl = food[idx]
+                            if depth[idx] <= SHELF_MAX_DEPTH:
+                                shelf_cell[cy][cx] = True
+                            if (lvl >= 22 and ((px + py) & 1) == 0 and (py & 1) == 0) or (
+                                lvl >= 13 and (px & 1) == 0 and (py & 3) == 0
+                            ):
+                                kelp_mask[cy][cx] |= bit
+                        continue
+                    lvl = max(food[idx], food[row_off1 + wx1])
+                else:
+                    if reg == REGION_WATER:
+                        if has_marine:
+                            lvl = food[idx]
+                            if depth[idx] <= SHELF_MAX_DEPTH:
+                                shelf_cell[cy][cx] = True
+                            if (lvl >= 22 and ((px + py) & 1) == 0 and (py & 1) == 0) or (
+                                lvl >= 12 and (px & 1) == 0 and (py & 3) == 0
+                            ):
+                                kelp_mask[cy][cx] |= bit
+                        continue
+                    if reg == REGION_BRIDGE:
+                        bridge_mask[cy][cx] |= bit
+                    elif reg == REGION_OROGEN:
+                        orogen_mask[cy][cx] |= bit
+                        land_mask[cy][cx] |= bit
+                    else:
+                        land_mask[cy][cx] |= bit
+                    lvl = food[idx]
+
+                flora_sum[cy][cx] += lvl
+                if lvl >= 24:
+                    show = ((px + py) & 1) == 0
+                elif lvl >= 14:
+                    show = (px & 1) == 0 and (py & 1) == 0
+                elif lvl >= 7:
+                    show = (px & 1) == 0 and (py & 3) == 0
+                else:
+                    show = False
+                if show:
+                    flora_mask[cy][cx] |= bit
+
+        lines: list[str] = []
+        for cy in range(rows):
+            out: list[str] = []
+            active_color = ""
+            for cx in range(cols):
+                cmask = creature_mask[cy][cx]
+                if cmask:
+                    guild = GUILD_PRIORITY[creature_prio[cy][cx]]
+                    ch = ASCII_GUILD_GLYPHS[guild] if ascii_mode else chr(BRAILLE_BASE | cmask)
+                    color = GUILD_COLORS[guild] if use_color else ""
+                elif is_arch and orogen_mask[cy][cx]:
+                    ch = "M" if ascii_mode else chr(BRAILLE_BASE | orogen_mask[cy][cx])
+                    color = ANSI_OROGEN if use_color else ""
+                elif is_arch and bridge_mask[cy][cx]:
+                    ch = "=" if ascii_mode else chr(BRAILLE_BASE | bridge_mask[cy][cx])
+                    color = ANSI_BRIDGE if use_color else ""
+                elif is_arch and coast_mask[cy][cx]:
+                    ch = "," if ascii_mode else chr(BRAILLE_BASE | coast_mask[cy][cx])
+                    color = ANSI_COAST if use_color else ""
+                else:
+                    fmask = flora_mask[cy][cx]
+                    kmask = kelp_mask[cy][cx]
+                    lmask = land_mask[cy][cx]
+                    avg_food = flora_sum[cy][cx] / 8.0
+                    if is_arch and lmask == 0:
+                        if has_marine and kmask:
+                            ch = "~" if ascii_mode else chr(BRAILLE_BASE | kmask)
+                            color = (ANSI_KELP if shelf_cell[cy][cx] else ANSI_PLANKTON) if use_color else ""
+                        else:
+                            ch = "~" if ascii_mode else " "
+                            color = ANSI_WATER if (use_color and ascii_mode) else ""
+                    elif fmask:
+                        ch = (":" if avg_food >= 14 else ".") if ascii_mode else chr(BRAILLE_BASE | fmask)
+                        color = (ANSI_LUSH if avg_food >= 14 else ANSI_FLORA) if use_color else ""
+                    elif is_arch and lmask != 0xFF:
+                        ch = "," if ascii_mode else chr(BRAILLE_BASE | (lmask & 0x55))
+                        color = ANSI_COAST if use_color else ""
+                    else:
+                        ch = ("." if (not is_arch and avg_food >= 4) else " ") if ascii_mode else " "
+                        color = ""
+
+                if use_color and color != active_color:
+                    if active_color:
+                        out.append(ANSI_RESET)
+                    if color:
+                        out.append(color)
+                    active_color = color
+                out.append(ch)
+            if use_color and active_color:
+                out.append(ANSI_RESET)
+            lines.append("".join(out))
+        return lines
+
+    # Native 1:1 full-map Braille fast path (exact v4.0 compatibility)
     cols = (world.width + 1) // 2
     rows = (world.height + 3) // 4
-    is_arch = world.topology == "archipelago"
-    has_marine = world.marine
 
     creature_mask = [[0] * cols for _ in range(rows)]
     creature_prio = [[99] * cols for _ in range(rows)]
@@ -4115,8 +5181,6 @@ def render_braille_grid(
     land_mask = [[0] * cols for _ in range(rows)]
     bridge_mask = [[0] * cols for _ in range(rows)]
     orogen_mask = [[0] * cols for _ in range(rows)]
-
-    prio_map = {g: i for i, g in enumerate(GUILD_PRIORITY)}
 
     for c in world.creatures:
         if not c.alive:
@@ -4179,9 +5243,9 @@ def render_braille_grid(
             if show:
                 flora_mask[cy][cx] |= bit
 
-    lines: list[str] = []
+    lines = []
     for cy in range(rows):
-        out: list[str] = []
+        out = []
         active_color = ""
         for cx in range(cols):
             cmask = creature_mask[cy][cx]
@@ -4216,7 +5280,6 @@ def render_braille_grid(
                         ch = chr(BRAILLE_BASE | fmask)
                     color = (ANSI_LUSH if avg_food >= 14 else ANSI_FLORA) if use_color else ""
                 elif is_arch and lmask != 0xFF:
-                    # Coastline outline dot so continent boundaries stay legible even when grazed bare!
                     ch = "," if ascii_mode else chr(BRAILLE_BASE | (lmask & 0x55))
                     color = ANSI_COAST if use_color else ""
                 else:
@@ -4244,15 +5307,45 @@ def render_heatmap_grid(
     mode: str = "flora",
     use_color: bool = True,
     ascii_mode: bool = False,
+    viewport: Viewport | None = None,
 ) -> list[str]:
-    """Render a 2x4-averaged flora, fertility, biome, ocean-currents, or plate-tectonics heatmap."""
-    if mode not in ("flora", "fertility", "biome", "currents", "tectonics"):
+    """Render a flora, fertility, biome, ocean-currents, plate-tectonics, or tribes heatmap."""
+    if mode not in HEATMAP_MODES:
         raise ValueError(f"Unsupported heatmap mode: {mode!r}")
 
-    cols = (world.width + 1) // 2
-    rows = (world.height + 3) // 4
-    is_arch = world.topology == "archipelago"
+    vp = viewport if viewport is not None else compute_viewport(world, fit=False)
+    cols = vp.cols
+    rows = vp.rows
+    is_arch = world.has_ocean
     has_marine = world.marine
+    cell_wx = vp.view_w / max(1, cols)
+    cell_wy = vp.view_h / max(1, rows)
+    inv_cwx = 1.0 / max(1e-9, cell_wx)
+    inv_cwy = 1.0 / max(1e-9, cell_wy)
+    x0, y0 = vp.x0, vp.y0
+    x1, y1 = x0 + vp.view_w, y0 + vp.view_h
+
+    # Tribes mode: map top 10 living clades to distinct palette indices + predator home dens!
+    clade_rank: dict[str, int] = {}
+    tribe_votes: list[list[Counter[int]]] = []
+    den_cells: dict[tuple[int, int], int] = {}
+    if mode == "tribes":
+        for rank_i, (cid, _, _) in enumerate(world.living_clades()[: len(TRIBE_PALETTE)]):
+            clade_rank[cid] = rank_i
+        tribe_votes = [[Counter() for _ in range(cols)] for _ in range(rows)]
+        for c in world.creatures:
+            if not c.alive:
+                continue
+            rk = clade_rank.get(c.clade_id, -1)
+            if x0 <= c.x < x1 and y0 <= c.y < y1:
+                cx = min(cols - 1, max(0, int((c.x - x0) * inv_cwx)))
+                cy = min(rows - 1, max(0, int((c.y - y0) * inv_cwy)))
+                tribe_votes[cy][cx][rk] += 1
+            if c.genome["diet"] > 0.54 and x0 <= c.home_x < x1 and y0 <= c.home_y < y1:
+                hx = min(cols - 1, max(0, int((c.home_x - x0) * inv_cwx)))
+                hy = min(rows - 1, max(0, int((c.home_y - y0) * inv_cwy)))
+                if (hx, hy) not in den_cells:
+                    den_cells[(hx, hy)] = rk
 
     creature_prio = [[99] * cols for _ in range(rows)]
     val_sum = [[0.0] * cols for _ in range(rows)]
@@ -4269,29 +5362,33 @@ def render_heatmap_grid(
 
     # Precompute plate velocity arrows near each plate's centroid for --heatmap tectonics
     plate_arrow_cells: dict[tuple[int, int], tuple[str, str]] = {}
-    if mode == "tectonics" and is_arch and world.tectonics and world.tectonics_state is not None and world.plate_templates is not None:
+    if mode == "tectonics" and world.topology == "archipelago" and world.tectonics and world.tectonics_state is not None and world.plate_templates is not None:
         arrows = CURRENT_ARROWS_ASCII if ascii_mode else CURRENT_ARROWS_UNICODE
         for cid in CONTINENT_IDS:
             p = world.tectonics_state.plates[cid]
             bcx, bcy = world.plate_templates["plate_centroids"][cid]
-            ax_cell = max(0, min(cols - 1, int(round(bcx + p.ox)) // 2))
-            ay_cell = max(0, min(rows - 1, int(round(bcy + p.oy)) // 4))
-            _, akey = vector_compass(p.vx, p.vy)
-            plate_arrow_cells[(ax_cell, ay_cell)] = (arrows[akey], ANSI_BOLD)
+            wx_p, wy_p = bcx + p.ox, bcy + p.oy
+            if x0 <= wx_p < x1 and y0 <= wy_p < y1:
+                ax_cell = max(0, min(cols - 1, int((wx_p - x0) * inv_cwx)))
+                ay_cell = max(0, min(rows - 1, int((wy_p - y0) * inv_cwy)))
+                _, akey = vector_compass(p.vx, p.vy)
+                plate_arrow_cells[(ax_cell, ay_cell)] = (arrows[akey], ANSI_BOLD)
 
     prio_map = {g: i for i, g in enumerate(GUILD_PRIORITY)}
-    if mode != "tectonics":
+    if mode not in ("tectonics", "tribes"):
         for c in world.creatures:
             if not c.alive:
                 continue
-            cx = c.x // 2
-            cy = c.y // 4
-            if 0 <= cx < cols and 0 <= cy < rows:
-                p = prio_map[c.guild]
-                if p < creature_prio[cy][cx]:
-                    creature_prio[cy][cx] = p
+            if not (x0 <= c.x < x1 and y0 <= c.y < y1):
+                continue
+            cx = min(cols - 1, max(0, int((c.x - x0) * inv_cwx)))
+            cy = min(rows - 1, max(0, int((c.y - y0) * inv_cwy)))
+            p = prio_map[c.guild]
+            if p < creature_prio[cy][cx]:
+                creature_prio[cy][cx] = p
 
     w = world.width
+    h = world.height
     is_flora = mode == "flora"
     source = world.food if is_flora else world.fertility
     sea_source = world.food if is_flora else world.marine_fertility
@@ -4299,41 +5396,82 @@ def render_heatmap_grid(
     region = world.region
     depth = world.water_depth
 
-    for y in range(world.height):
-        cy = y // 4
-        row_off = y * w
-        for x in range(w):
-            cx = x // 2
-            idx = row_off + x
-            reg = region[idx] if is_arch else REGION_VERDANT
-            if reg == REGION_BRIDGE:
-                has_bridge[cy][cx] = True
-            elif reg == REGION_OROGEN:
-                has_orogen[cy][cx] = True
-            if reg != REGION_WATER:
-                land_cnt[cy][cx] += 1
-                reg_votes[cy][cx][reg] += 1
-                if mode in ("flora", "fertility"):
-                    val_sum[cy][cx] += source[idx] / scale
-                    val_cnt[cy][cx] += 1
-            else:
-                if is_arch:
-                    if depth[idx] <= SHELF_MAX_DEPTH:
-                        shelf_cnt[cy][cx] += 1
-                    cur_x_sum[cy][cx] += world.cur_x[idx]
-                    cur_y_sum[cy][cx] += world.cur_y[idx]
-                    if mode in ("flora", "fertility") and has_marine:
-                        sea_val_sum[cy][cx] += sea_source[idx] / scale
-                        sea_val_cnt[cy][cx] += 1
-                elif mode in ("flora", "fertility"):
-                    val_sum[cy][cx] += source[idx] / scale
-                    val_cnt[cy][cx] += 1
+    # Sample up to 2x2 points per cell in viewport space (O(cols * rows) — fast at any scale!)
+    if vp.is_full_native(world):
+        for y in range(h):
+            cy = y // 4
+            row_off = y * w
+            for x in range(w):
+                cx = x // 2
+                idx = row_off + x
+                reg = region[idx] if is_arch else REGION_VERDANT
+                if reg == REGION_BRIDGE:
+                    has_bridge[cy][cx] = True
+                elif reg == REGION_OROGEN:
+                    has_orogen[cy][cx] = True
+                if reg != REGION_WATER:
+                    land_cnt[cy][cx] += 1
+                    reg_votes[cy][cx][reg] += 1
+                    if mode in ("flora", "fertility"):
+                        val_sum[cy][cx] += source[idx] / scale
+                        val_cnt[cy][cx] += 1
+                else:
+                    if is_arch:
+                        if depth[idx] <= SHELF_MAX_DEPTH:
+                            shelf_cnt[cy][cx] += 1
+                        cur_x_sum[cy][cx] += world.cur_x[idx]
+                        cur_y_sum[cy][cx] += world.cur_y[idx]
+                        if mode in ("flora", "fertility") and has_marine:
+                            sea_val_sum[cy][cx] += sea_source[idx] / scale
+                            sea_val_cnt[cy][cx] += 1
+                    elif mode in ("flora", "fertility"):
+                        val_sum[cy][cx] += source[idx] / scale
+                        val_cnt[cy][cx] += 1
+    else:
+        for cy in range(rows):
+            wy_samples = (
+                max(0, min(h - 1, int(y0 + (cy + 0.25) * cell_wy))),
+                max(0, min(h - 1, int(y0 + (cy + 0.75) * cell_wy))),
+            )
+            for cx in range(cols):
+                wx_samples = (
+                    max(0, min(w - 1, int(x0 + (cx + 0.25) * cell_wx))),
+                    max(0, min(w - 1, int(x0 + (cx + 0.75) * cell_wx))),
+                )
+                for wy in wy_samples:
+                    row_off = wy * w
+                    for wx in wx_samples:
+                        idx = row_off + wx
+                        reg = region[idx] if is_arch else REGION_VERDANT
+                        if reg == REGION_BRIDGE:
+                            has_bridge[cy][cx] = True
+                        elif reg == REGION_OROGEN:
+                            has_orogen[cy][cx] = True
+                        if reg != REGION_WATER:
+                            land_cnt[cy][cx] += 1
+                            reg_votes[cy][cx][reg] += 1
+                            if mode in ("flora", "fertility"):
+                                val_sum[cy][cx] += source[idx] / scale
+                                val_cnt[cy][cx] += 1
+                        else:
+                            if is_arch:
+                                if depth[idx] <= SHELF_MAX_DEPTH:
+                                    shelf_cnt[cy][cx] += 1
+                                cur_x_sum[cy][cx] += world.cur_x[idx]
+                                cur_y_sum[cy][cx] += world.cur_y[idx]
+                                if mode in ("flora", "fertility") and has_marine:
+                                    sea_val_sum[cy][cx] += sea_source[idx] / scale
+                                    sea_val_cnt[cy][cx] += 1
+                            elif mode in ("flora", "fertility"):
+                                val_sum[cy][cx] += source[idx] / scale
+                                val_cnt[cy][cx] += 1
 
     ramp = HEATMAP_CHARS_ASCII if ascii_mode else HEATMAP_CHARS_UNICODE
     palette = HEATMAP_FLORA_COLORS if is_flora else HEATMAP_FERTILITY_COLORS
     thresholds = (0.08, 0.24, 0.44, 0.68) if is_flora else (0.16, 0.34, 0.56, 0.78)
     biome_chars = HEATMAP_BIOME_CHARS_ASCII if ascii_mode else HEATMAP_BIOME_CHARS_UNICODE
     arrows = CURRENT_ARROWS_ASCII if ascii_mode else CURRENT_ARROWS_UNICODE
+    t_glyphs = TRIBE_GLYPHS_ASCII if ascii_mode else TRIBE_GLYPHS_UNICODE
 
     lines: list[str] = []
     for cy in range(rows):
@@ -4341,7 +5479,36 @@ def render_heatmap_grid(
         active_color = ""
         for cx in range(cols):
             prio = creature_prio[cy][cx]
-            if mode == "tectonics":
+            if mode == "tribes":
+                if (cx, cy) in den_cells:
+                    rk = den_cells[(cx, cy)]
+                    ch = "H" if ascii_mode else "⌂"
+                    color = (ANSI_BOLD + (TRIBE_PALETTE[rk] if rk >= 0 else "\033[97m")) if use_color else ""
+                elif tribe_votes[cy][cx]:
+                    rk, _ = tribe_votes[cy][cx].most_common(1)[0]
+                    if rk >= 0:
+                        ch = t_glyphs[rk % len(t_glyphs)]
+                        color = TRIBE_PALETTE[rk % len(TRIBE_PALETTE)] if use_color else ""
+                    else:
+                        ch = "*" if ascii_mode else "·"
+                        color = ANSI_DIM if use_color else ""
+                elif has_orogen[cy][cx]:
+                    ch = biome_chars[REGION_OROGEN]
+                    color = ANSI_DIM if use_color else ""
+                elif has_bridge[cy][cx]:
+                    ch = biome_chars[REGION_BRIDGE]
+                    color = ANSI_BRIDGE if use_color else ""
+                elif land_cnt[cy][cx] > 0:
+                    ch = "." if ascii_mode else "░"
+                    color = ANSI_DIM if use_color else ""
+                else:
+                    if shelf_cnt[cy][cx] > 0:
+                        ch = "~" if ascii_mode else "≈"
+                        color = ANSI_WATER if use_color else ""
+                    else:
+                        ch = " "
+                        color = ""
+            elif mode == "tectonics":
                 if (cx, cy) in plate_arrow_cells:
                     ch, color = plate_arrow_cells[(cx, cy)]
                     if not use_color:
@@ -4457,26 +5624,50 @@ def render_view(
     ascii_mode: bool = False,
     show_sparkline: bool = True,
     heatmap: str | None = None,
+    viewport: Viewport | None = None,
+    fit: bool = False,
+    zoom: float | None = None,
+    center: tuple[float, float] | None = None,
+    cols: int | None = None,
+    rows: int | None = None,
+    status_hint: str | None = None,
 ) -> str:
-    """Render full terrarium frame: header, viewport, legend, traits & clade/continent summary."""
+    """Render full terrarium frame: header, wrap-safe viewport, legend, traits & clade summary."""
+    vp = (
+        viewport
+        if viewport is not None
+        else compute_viewport(world, zoom=zoom, center=center, cols=cols, rows=rows, fit=fit)
+    )
     season, richness, _ = season_info(world.tick)
     guilds = world.guild_counts()
     traits = world.mean_traits()
     h_guild = world.guild_diversity()
     if heatmap:
         grid_lines = render_heatmap_grid(
-            world, mode=heatmap, use_color=use_color, ascii_mode=ascii_mode
+            world, mode=heatmap, use_color=use_color, ascii_mode=ascii_mode, viewport=vp
         )
     else:
-        grid_lines = render_braille_grid(world, use_color=use_color, ascii_mode=ascii_mode)
-    inner_w = len(grid_lines[0]) if not use_color else (world.width + 1) // 2
+        grid_lines = render_braille_grid(
+            world, use_color=use_color, ascii_mode=ascii_mode, viewport=vp
+        )
+    inner_w = vp.cols
+    if cols is not None:
+        max_line_w = inner_w + 2
+    elif fit and sys.stdout.isatty():
+        term_cols = shutil.get_terminal_size(fallback=(100, 34)).columns
+        max_line_w = max(inner_w + 2, term_cols)
+    else:
+        max_line_w = 0
 
     def style(text: str, code: str) -> str:
         return f"{code}{text}{ANSI_RESET}" if use_color and code else text
 
-    mode_tag = f"  [heatmap:{heatmap}]" if heatmap else ""
-    if world.topology == "archipelago":
-        topo_bits = ["archipelago"]
+    def emit(line: str) -> str:
+        return _clip_ansi(line, max_line_w) if max_line_w > 0 else line
+
+    mode_tag = f" [heatmap:{heatmap}]" if heatmap else ""
+    if world.has_ocean:
+        topo_bits = [world.topology]
         if world.marine:
             topo_bits.append("marine")
         if world.tectonics:
@@ -4498,10 +5689,10 @@ def render_view(
         food_desc = f"flora {world.mean_flora():.1f}/{MAX_FOOD}"
 
     header = (
-        f"TERRARIUM [{world.name}] ({topo_tag})  "
+        f"TERRARIUM [{world.name}]{mode_tag} ({topo_tag})  "
         f"tick {world.tick} (epoch {world.epoch})  "
         f"{season}  pop {pop_desc}  gen {world.max_generation()}  "
-        f"{div_desc}  {food_desc}{mode_tag}"
+        f"{div_desc}  {food_desc}"
     )
 
     h_bar = "─" * inner_w
@@ -4509,42 +5700,61 @@ def render_view(
     bot_border = style(f"└{h_bar}┘", ANSI_FRAME)
     side = style("│", ANSI_FRAME)
 
-    out: list[str] = [style(header, ANSI_BOLD), top_border]
+    out: list[str] = [emit(style(header, ANSI_BOLD)), top_border]
     for line in grid_lines:
         out.append(f"{side}{line}{side}")
     out.append(bot_border)
 
-    # Terrestrial guild legend line
-    legend_parts = []
-    for g in LAND_GUILDS:
-        if ascii_mode:
-            sym = ASCII_GUILD_GLYPHS[g] if heatmap else g[0].upper()
-        else:
-            sym = HEATMAP_GUILD_GLYPHS[g] if heatmap else "●"
-        color = HEATMAP_GUILD_COLORS[g] if heatmap else GUILD_COLORS[g]
-        dot = style(sym, color)
-        legend_parts.append(f"{dot} {GUILD_LABELS[g]}:{guilds[g]}")
-    if heatmap in ("biome", "currents", "tectonics"):
-        bchars = HEATMAP_BIOME_CHARS_ASCII if ascii_mode else HEATMAP_BIOME_CHARS_UNICODE
-        rids = (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE, REGION_OROGEN)
-        for rid in rids:
-            legend_parts.append(
-                f"{style(bchars[rid], HEATMAP_BIOME_COLORS[rid])}{BIOME_PROFILES[rid]['short']}"
-            )
-        if heatmap == "currents":
-            legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_SHELF)}Currents")
-        elif heatmap == "tectonics":
-            legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_BOLD)}Drift")
-        elif world.marine:
-            legend_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_SHELF)}Shelf")
-    elif heatmap:
-        ramp = (HEATMAP_CHARS_ASCII if ascii_mode else HEATMAP_CHARS_UNICODE)[1:]
-        palette = HEATMAP_FLORA_COLORS if heatmap == "flora" else HEATMAP_FERTILITY_COLORS
-        styled_ramp = "".join(style(ch, palette[i + 1]) for i, ch in enumerate(ramp))
-        legend_parts.append(f"{styled_ramp} {heatmap.capitalize()}")
+    # Viewport coordinate & zoom strip whenever zoomed/panned/macro-fitted
+    if not vp.is_full_native(world) or status_hint:
+        vx0 = int(round(vp.x0))
+        vy0 = int(round(vp.y0))
+        vx1 = min(world.width, int(round(vp.x0 + vp.view_w)))
+        vy1 = min(world.height, int(round(vp.y0 + vp.view_h)))
+        vinfo = f"View x:{vx0}..{vx1} y:{vy0}..{vy1}  zoom:{vp.zoom:.2f}x  map:{world.width}x{world.height}"
+        if status_hint:
+            vinfo += f"  | {status_hint}"
+        out.append(emit(style(vinfo, ANSI_DIM)))
+
+    # Terrestrial guild legend line (or tribe palette legend in tribes heatmap)
+    if heatmap == "tribes":
+        t_glyphs = TRIBE_GLYPHS_ASCII if ascii_mode else TRIBE_GLYPHS_UNICODE
+        t_parts = [f"{style('H' if ascii_mode else '⌂', ANSI_BOLD)} Den"]
+        for rk, (cid, cnt, rec) in enumerate(world.living_clades()[:6]):
+            sym = style(t_glyphs[rk % len(t_glyphs)], TRIBE_PALETTE[rk % len(TRIBE_PALETTE)])
+            t_parts.append(f"{sym} {cid}({cnt},{GUILD_LABELS[rec.guild][0]})")
+        out.append(emit("  ".join(t_parts)))
     else:
-        legend_parts.append(f"{style('⣿' if not ascii_mode else ':', ANSI_FLORA)} Flora")
-    out.append("  ".join(legend_parts))
+        legend_parts = []
+        for g in LAND_GUILDS:
+            if ascii_mode:
+                sym = ASCII_GUILD_GLYPHS[g] if heatmap else g[0].upper()
+            else:
+                sym = HEATMAP_GUILD_GLYPHS[g] if heatmap else "●"
+            color = HEATMAP_GUILD_COLORS[g] if heatmap else GUILD_COLORS[g]
+            dot = style(sym, color)
+            legend_parts.append(f"{dot} {GUILD_LABELS[g]}:{guilds[g]}")
+        if heatmap in ("biome", "currents", "tectonics"):
+            bchars = HEATMAP_BIOME_CHARS_ASCII if ascii_mode else HEATMAP_BIOME_CHARS_UNICODE
+            rids = (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE, REGION_OROGEN)
+            for rid in rids:
+                legend_parts.append(
+                    f"{style(bchars[rid], HEATMAP_BIOME_COLORS[rid])}{BIOME_PROFILES[rid]['short']}"
+                )
+            if heatmap == "currents":
+                legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_SHELF)}Currents")
+            elif heatmap == "tectonics":
+                legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_BOLD)}Drift")
+            elif world.marine:
+                legend_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_SHELF)}Shelf")
+        elif heatmap:
+            ramp = (HEATMAP_CHARS_ASCII if ascii_mode else HEATMAP_CHARS_UNICODE)[1:]
+            palette = HEATMAP_FLORA_COLORS if heatmap == "flora" else HEATMAP_FERTILITY_COLORS
+            styled_ramp = "".join(style(ch, palette[i + 1]) for i, ch in enumerate(ramp))
+            legend_parts.append(f"{styled_ramp} {heatmap.capitalize()}")
+        else:
+            legend_parts.append(f"{style('⣿' if not ascii_mode else ':', ANSI_FLORA)} Flora")
+        out.append(emit("  ".join(legend_parts)))
 
     # Marine guild legend line (when ocean ecosystem is active)
     if world.marine:
@@ -4555,10 +5765,10 @@ def render_view(
             color = HEATMAP_GUILD_COLORS[g] if heatmap else GUILD_COLORS[g]
             m_parts.append(f"{style(sym, color)} {GUILD_LABELS[g]}:{mg[g]}")
         m_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_KELP)} Kelp")
-        out.append("  ".join(m_parts))
+        out.append(emit("  ".join(m_parts)))
 
-    # Per-continent compact strip for archipelago worlds
-    if world.topology == "archipelago":
+    # Per-continent/biome compact strip for archipelago & continent worlds
+    if world.has_ocean:
         cstats = world.continent_stats()
         c_bits = []
         for cid in CONTINENT_IDS:
@@ -4568,7 +5778,8 @@ def render_view(
                 f"{st['short']}:{st['pop']}({gc['grazer']}G/{gc['nomad']}N/{gc['omnivore']}O/{gc['hunter']}H)"
             )
         beta = world.continental_beta_diversity()
-        out.append("Continents  " + "  ".join(c_bits) + f"  | xings:{world.total_crossings}  β:{beta:.2f}")
+        label = "Continents  " if world.topology == "archipelago" else "Regions  "
+        out.append(emit(label + "  ".join(c_bits) + f"  | xings:{world.total_crossings}  β:{beta:.2f}"))
 
     # Tectonics compact strip when plate tectonics is active
     if world.tectonics and world.tectonics_state is not None:
@@ -4580,24 +5791,31 @@ def render_view(
             short = BIOME_PROFILES[cid]["short"][:3]
             p_bits.append(f"{short}({p.ix:+d},{p.iy:+d}){comp}")
         out.append(
-            f"Tectonics  drift:{ts.total_drift_distance():.1f}t  "
-            f"bridges:{ts.intact_bridge_count()}/{len(BRIDGE_PAIRS)}  "
-            f"isles:{len(ts.calved_islands)}  "
-            f"collisions:{len(ts.active_collisions)}  "
-            f"[{' '.join(p_bits)}]"
+            emit(
+                f"Tectonics  drift:{ts.total_drift_distance():.1f}t  "
+                f"bridges:{ts.intact_bridge_count()}/{len(BRIDGE_PAIRS)}  "
+                f"isles:{len(ts.calved_islands)}  "
+                f"collisions:{len(ts.active_collisions)}  "
+                f"[{' '.join(p_bits)}]"
+            )
         )
 
-    # Mean trait summary
+    # Mean trait summary (+ social ecology tally when active)
     trait_line = (
         f"Traits  diet:{traits['diet']:.2f}  speed:{traits['speed']:.2f}  "
         f"size:{traits['size']:.2f}  sense:{traits['sense']:.2f}  "
         f"social:{traits['social']:.2f}  mut:{traits['mut_rate']:.2f}  "
         f"carrion:{len(world.carrion)}"
     )
-    if world.marine and world.marine_pop() > 0:
+    if world.total_standoffs or world.total_herd_repels or world.total_pack_kills or world.total_skirmishes:
+        trait_line += (
+            f"  | Social so:{world.total_standoffs} rep:{world.total_herd_repels} "
+            f"pk:{world.total_pack_kills} sk:{world.total_skirmishes}"
+        )
+    elif world.marine and world.marine_pop() > 0:
         mt = world.mean_marine_traits()
         trait_line += f"  | Sea diet:{mt['diet']:.2f} spd:{mt['speed']:.2f} sz:{mt['size']:.2f}"
-    out.append(trait_line)
+    out.append(emit(trait_line))
 
     # Top living clades
     top_clades = world.living_clades()[:5]
@@ -4606,13 +5824,13 @@ def render_view(
             f"{cid}({cnt}, {GUILD_LABELS[rec.guild][0]})"
             for cid, cnt, rec in top_clades
         ]
-        out.append("Clades  " + "  ".join(clade_bits))
+        out.append(emit("Clades  " + "  ".join(clade_bits)))
 
     # Population sparkline
     if show_sparkline and len(world.history) >= 2:
         pops = [snap["pop"] for snap in world.history]
-        spark = sparkline(pops, width=min(inner_w - 14, 48))
-        out.append(f"Pop trend [{min(pops)}..{max(pops)}] {spark}")
+        spark = sparkline(pops, width=max(10, min(inner_w - 16, 48)))
+        out.append(emit(f"Pop trend [{min(pops)}..{max(pops)}] {spark}"))
 
     return "\n".join(out)
 
@@ -4695,7 +5913,7 @@ def render_clade_tree(
         cnt = live_counts.get(cid, 0)
         alive = cnt > 0
         cont_tag = ""
-        if world.topology == "archipelago":
+        if world.has_ocean:
             if rec.domain == "marine":
                 cont_tag = " @Sea"
             elif rec.domain == "amphibious":
@@ -4811,10 +6029,14 @@ def compose_dispatch(world: TerrariumWorld, report: EpochReport) -> str:
             f"and {report.senescence} old-age deaths)."
         )
 
-    if world.topology == "archipelago":
+    if world.has_ocean:
         if report.crossings > 0:
             firsts = [m for m in report.migrations if m.get("first")]
-            mig_note = f"Inter-continental crossings: **{report.crossings}** across the isthmuses"
+            mig_note = (
+                f"Inter-continental crossings: **{report.crossings}** across the isthmuses"
+                if world.topology == "archipelago"
+                else f"Regional biome migrations: **{report.crossings}** crossings"
+            )
             if firsts:
                 samples = ", ".join(
                     f"`{m['clade']}` ({GUILD_LABELS[m['guild']]}: "
@@ -4823,8 +6045,16 @@ def compose_dispatch(world: TerrariumWorld, report: EpochReport) -> str:
                 )
                 mig_note += f", including first-time colonizations by {samples}"
             notes.append(mig_note + ".")
-        else:
+        elif world.topology == "archipelago":
             notes.append("All four continents remained isolated this epoch (0 isthmus crossings).")
+
+    if report.standoffs or report.herd_repels or report.pack_kills or report.skirmishes:
+        notes.append(
+            f"Social dynamics logged **{report.standoffs} standoffs**, "
+            f"**{report.herd_repels} herd counter-repels**, "
+            f"**{report.pack_kills} coordinated pack kills**, and "
+            f"**{report.skirmishes} rival-clade skirmishes**."
+        )
 
     drifts: list[str] = []
     for trait in ("diet", "speed", "size", "sense", "social"):
@@ -4909,7 +6139,12 @@ def compose_dispatch(world: TerrariumWorld, report: EpochReport) -> str:
             f"{dom_cnt} individuals, {share:.0f}% of pop; {len(living)} active clades)."
         )
 
-    snapshot_lines = render_braille_grid(world, use_color=False, ascii_mode=False)
+    snap_vp = (
+        compute_viewport(world, cols=96, rows=24, fit=True)
+        if (world.width > ARCHIPELAGO_WIDTH or world.height > ARCHIPELAGO_HEIGHT)
+        else None
+    )
+    snapshot_lines = render_braille_grid(world, use_color=False, ascii_mode=False, viewport=snap_vp)
     frame_w = len(snapshot_lines[0])
     framed = [f"┌{'─' * frame_w}┐"]
     framed.extend(f"│{ln}│" for ln in snapshot_lines)
@@ -4924,9 +6159,15 @@ def compose_dispatch(world: TerrariumWorld, report: EpochReport) -> str:
         f"(Shannon guild diversity `H'={world.guild_diversity():.2f}` / 2.00 bits)",
         f"- **Mean Traits:** diet `{report.end_traits['diet']:.2f}`, "
         f"speed `{report.end_traits['speed']:.2f}`, size `{report.end_traits['size']:.2f}`, "
-        f"sense `{report.end_traits['sense']:.2f}`, flora `{world.mean_flora():.1f}/{MAX_FOOD}`",
+        f"sense `{report.end_traits['sense']:.2f}`, social `{report.end_traits['social']:.2f}`, "
+        f"flora `{world.mean_flora():.1f}/{MAX_FOOD}`",
     ]
-    if world.topology == "archipelago":
+    if report.standoffs or report.herd_repels or report.pack_kills or report.skirmishes:
+        lines.append(
+            f"- **Social Ecology:** standoffs `{report.standoffs}` | herd repels `{report.herd_repels}` | "
+            f"pack kills `{report.pack_kills}` | rival skirmishes `{report.skirmishes}`"
+        )
+    if world.has_ocean:
         cstats = world.continent_stats()
         cont_parts = []
         for cid in CONTINENT_IDS:
@@ -4936,8 +6177,9 @@ def compose_dispatch(world: TerrariumWorld, report: EpochReport) -> str:
                 f"{st['short']}={st['pop']} ({gc['grazer']}G/{gc['nomad']}N/{gc['omnivore']}O/{gc['hunter']}H, "
                 f"sz `{st['traits']['size']:.2f}`, spd `{st['traits']['speed']:.2f}`)"
             )
+        reg_lbl = "Continents" if world.topology == "archipelago" else "Biomes"
         lines.append(
-            f"- **Continents (`β={world.continental_beta_diversity():.2f}`):** "
+            f"- **{reg_lbl} (`β={world.continental_beta_diversity():.2f}`):** "
             + " | ".join(cont_parts)
         )
     if world.marine:
@@ -4980,7 +6222,12 @@ def init_journal(path: Path, world: TerrariumWorld) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     season, _, _ = season_info(world.tick)
     guilds = world.guild_counts()
-    if world.topology == "archipelago":
+    if world.topology == "continent":
+        features = ["multi-biome supercontinent", "5 outer satellite islands", "structured social ecology"]
+        if world.marine:
+            features.append("living marine seas")
+        topo_desc = ", ".join(features[:-1]) + " & " + features[-1]
+    elif world.topology == "archipelago":
         features = ["thin isthmuses", "distinct biome physics"]
         if world.marine:
             features.append("living marine seas")
@@ -5058,7 +6305,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         f"Initialized terrarium '{world.name}' ({topo_desc}, "
         f"{world.width}x{world.height}, seed={world.seed}) -> {world_path}"
     )
-    print(render_view(world, use_color=use_color, ascii_mode=args.ascii))
+    print(render_view(world, use_color=use_color, ascii_mode=args.ascii, fit=True))
     return 0
 
 
@@ -5118,8 +6365,8 @@ def cmd_seed_marine(args: argparse.Namespace) -> int:
         print(f"Error: {world_path} not found. Run `terrarium.py init` first.", file=sys.stderr)
         return 1
     world = TerrariumWorld.load(world_path)
-    if world.topology != "archipelago":
-        print("Error: seed-marine requires an 'archipelago' world.", file=sys.stderr)
+    if not world.has_ocean:
+        print("Error: seed-marine requires an 'archipelago' or 'continent' world.", file=sys.stderr)
         return 1
     if world.marine and not args.force:
         print(
@@ -5176,7 +6423,7 @@ def cmd_step(args: argparse.Namespace) -> int:
 
     if not args.quiet:
         use_color = supports_color(args.no_color, args.force_color)
-        print(render_view(world, use_color=use_color, ascii_mode=args.ascii))
+        print(render_view(world, use_color=use_color, ascii_mode=args.ascii, fit=True))
         print()
         summary_lines = [ln for ln in dispatch.splitlines() if not ln.startswith(("```", "┌", "│", "└"))]
         print("\n".join(summary_lines).strip())
@@ -5191,6 +6438,28 @@ def cmd_view(args: argparse.Namespace) -> int:
 
     world = TerrariumWorld.load(world_path)
     use_color = supports_color(args.no_color, args.force_color)
+    try:
+        center = parse_center_arg(args.center)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    if args.focus:
+        fcenter = resolve_clade_center(world, args.focus)
+        if fcenter is None:
+            print(f"Error: no living clade matching {args.focus!r}.", file=sys.stderr)
+            return 1
+        center = fcenter
+
+    zoom_val: float | None = None
+    if args.zoom is not None and str(args.zoom).lower() != "auto":
+        try:
+            zoom_val = float(args.zoom)
+        except ValueError:
+            print(f"Error: invalid --zoom {args.zoom!r} (expected 'auto' or positive float).", file=sys.stderr)
+            return 1
+    elif args.focus and center is not None and args.zoom is None:
+        zoom_val = 1.0
+
     print(
         render_view(
             world,
@@ -5198,9 +6467,39 @@ def cmd_view(args: argparse.Namespace) -> int:
             ascii_mode=args.ascii,
             show_sparkline=not args.no_sparkline,
             heatmap=args.heatmap,
+            fit=(not args.no_fit),
+            zoom=zoom_val,
+            center=center,
+            cols=args.cols,
+            rows=args.rows,
         )
     )
     return 0
+
+
+def _poll_watch_key(timeout: float) -> str | None:
+    """Non-blocking key reader for interactive TTY watch mode (supports arrows & WASD)."""
+    if os.name == "nt":
+        return None
+    import select
+    rlist, _, _ = select.select([sys.stdin], [], [], max(0.0, timeout))
+    if not rlist:
+        return None
+    ch = os.read(sys.stdin.fileno(), 1).decode("utf-8", errors="ignore")
+    if ch == "\033":
+        r2, _, _ = select.select([sys.stdin], [], [], 0.01)
+        if r2:
+            seq = os.read(sys.stdin.fileno(), 2).decode("utf-8", errors="ignore")
+            if seq == "[A":
+                return "UP"
+            if seq == "[B":
+                return "DOWN"
+            if seq == "[C":
+                return "RIGHT"
+            if seq == "[D":
+                return "LEFT"
+        return "ESC"
+    return ch
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
@@ -5219,22 +6518,75 @@ def cmd_watch(args: argparse.Namespace) -> int:
     use_color = supports_color(args.no_color, args.force_color)
     frame_delay = 1.0 / max(0.5, args.fps)
     is_tty = sys.stdout.isatty()
+    interactive = is_tty and sys.stdin.isatty() and os.name != "nt"
+
+    try:
+        center = parse_center_arg(args.center)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    if args.focus:
+        fcenter = resolve_clade_center(world, args.focus)
+        if fcenter is not None:
+            center = fcenter
+
+    zoom_val: float | None = None
+    if args.zoom is not None and str(args.zoom).lower() != "auto":
+        try:
+            zoom_val = float(args.zoom)
+        except ValueError:
+            print(f"Error: invalid --zoom {args.zoom!r}.", file=sys.stderr)
+            return 1
+    elif args.focus and center is not None:
+        zoom_val = 1.0
+
+    cx = world.width * 0.5 if center is None else center[0]
+    cy = world.height * 0.5 if center is None else center[1]
+    mode_cycle: list[str | None] = [None, "biome", "tribes", "flora", "fertility", "currents", "tectonics"]
+    cur_mode: str | None = args.heatmap
+    paused = False
     ran_ticks = 0
+
+    old_term = None
+    if interactive:
+        import termios
+        import tty
+        fd = sys.stdin.fileno()
+        old_term = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+
     try:
         if is_tty:
             sys.stdout.write("\033[?25l\033[2J")
         while args.max_ticks is None or ran_ticks < args.max_ticks:
             t0 = time.monotonic()
-            for _ in range(args.ticks_per_frame):
-                if args.max_ticks is not None and ran_ticks >= args.max_ticks:
-                    break
-                world.step_tick(allow_reseed=not args.no_reseed)
-                ran_ticks += 1
+            if not paused:
+                for _ in range(args.ticks_per_frame):
+                    if args.max_ticks is not None and ran_ticks >= args.max_ticks:
+                        break
+                    world.step_tick(allow_reseed=not args.no_reseed)
+                    ran_ticks += 1
+            vp = compute_viewport(
+                world,
+                zoom=zoom_val,
+                center=(cx, cy),
+                cols=args.cols,
+                rows=args.rows,
+                fit=(not args.no_fit),
+            )
+            hint = (
+                f"{'PAUSED ' if paused else ''}[+/- zoom, wasd/arrows pan, 0 fit, m mode, p pause, q quit]"
+                if interactive
+                else None
+            )
             frame = render_view(
                 world,
                 use_color=use_color,
                 ascii_mode=args.ascii,
-                heatmap=args.heatmap,
+                heatmap=cur_mode,
+                viewport=vp,
+                fit=(not args.no_fit),
+                status_hint=hint,
             )
             if is_tty:
                 sys.stdout.write("\033[H" + frame + "\033[J\n")
@@ -5243,12 +6595,44 @@ def cmd_watch(args: argparse.Namespace) -> int:
             sys.stdout.flush()
             if args.max_ticks is not None and ran_ticks >= args.max_ticks:
                 break
+
             elapsed = time.monotonic() - t0
-            if elapsed < frame_delay:
-                time.sleep(frame_delay - elapsed)
+            wait_s = max(0.0, frame_delay - elapsed)
+            if interactive:
+                key = _poll_watch_key(wait_s)
+                if key:
+                    pan_x = max(2.0, vp.view_w * 0.16)
+                    pan_y = max(2.0, vp.view_h * 0.16)
+                    if key in ("q", "Q", "\x03"):
+                        break
+                    elif key in ("+", "="):
+                        zoom_val = clamp((zoom_val if zoom_val is not None else vp.zoom) * 1.35, 0.08, 6.0)
+                    elif key in ("-", "_"):
+                        zoom_val = clamp((zoom_val if zoom_val is not None else vp.zoom) / 1.35, 0.08, 6.0)
+                    elif key in ("0", "f", "F"):
+                        zoom_val = None
+                        cx, cy = world.width * 0.5, world.height * 0.5
+                    elif key in ("w", "W", "UP"):
+                        cy = max(0.0, cy - pan_y)
+                    elif key in ("s", "S", "DOWN"):
+                        cy = min(float(world.height), cy + pan_y)
+                    elif key in ("a", "A", "LEFT"):
+                        cx = max(0.0, cx - pan_x)
+                    elif key in ("d", "D", "RIGHT"):
+                        cx = min(float(world.width), cx + pan_x)
+                    elif key in ("m", "M"):
+                        idx_m = mode_cycle.index(cur_mode) if cur_mode in mode_cycle else 0
+                        cur_mode = mode_cycle[(idx_m + 1) % len(mode_cycle)]
+                    elif key in ("p", "P", " "):
+                        paused = not paused
+            elif wait_s > 0:
+                time.sleep(wait_s)
     except KeyboardInterrupt:
         pass
     finally:
+        if interactive and old_term is not None:
+            import termios
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_term)
         if is_tty:
             sys.stdout.write("\033[?25h")
             sys.stdout.flush()
@@ -5283,14 +6667,33 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         f"H'_clade={world.clade_diversity():.3f} bits | "
         f"Mean flora: {world.mean_flora():.2f}/{MAX_FOOD} | Carrion sites: {len(world.carrion)}"
     )
-    if world.topology == "archipelago":
+    if (
+        world.total_standoffs
+        or world.total_herd_repels
+        or world.total_pack_kills
+        or world.total_skirmishes
+    ):
         print(
-            f"Archipelago: inter-continental crossings={world.total_crossings} "
+            f"Social Ecology: standoffs={world.total_standoffs} | "
+            f"herd_repels={world.total_herd_repels} | "
+            f"pack_kills={world.total_pack_kills} | "
+            f"rival_skirmishes={world.total_skirmishes}"
+        )
+    if world.has_ocean:
+        lbl = "Archipelago" if world.topology == "archipelago" else "Continent"
+        print(
+            f"{lbl}: inter-regional crossings={world.total_crossings} "
             f"(amphibious={world.total_amphibious_crossings}) | "
             f"genetic beta-diversity={world.continental_beta_diversity():.3f}"
         )
+        if world.island_specs:
+            isl_summary = ", ".join(
+                f"{sp['name']}({sp['tiles']}t{'+bridge' if sp['bridged'] else ''})"
+                for sp in world.island_specs
+            )
+            print(f"Outer Satellite Islands ({len(world.island_specs)}): {isl_summary}")
         print()
-        print("Continental Breakdown:")
+        print("Continental Breakdown:" if world.topology == "archipelago" else "Regional Biome Breakdown:")
         cstats = world.continent_stats()
         print(f"  {'Continent':<16} {'Pop':>4} {'G':>4} {'N':>4} {'O':>4} {'H':>4} {'H_g':>5} {'diet':>5} {'spd':>5} {'sz':>5}  Top Clade")
         for cid in CONTINENT_IDS:
@@ -5387,7 +6790,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         avg_sz = sum(c.genome["size"] for c in members) / cnt
         parent = f"<- {rec.parent_id}" if rec.parent_id else "(founder)"
         cont_s = ""
-        if world.topology == "archipelago":
+        if world.has_ocean:
             if rec.domain == "marine":
                 cont_s = " @Sea"
             elif rec.domain == "amphibious":
@@ -5494,7 +6897,7 @@ def cmd_history(args: argparse.Namespace) -> int:
         return 1
     world = TerrariumWorld.load(world_path)
     rows = world.history[-args.tail :] if args.tail else world.history
-    is_arch = world.topology == "archipelago"
+    is_arch = world.has_ocean
     has_marine = world.marine
     has_tect = world.tectonics
     cols: tuple[str, ...] = (
@@ -5557,7 +6960,7 @@ def cmd_history(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="terrarium.py",
-        description="Slow-motion wake-to-wake artificial life ecosystem (v4.0 Archipelago + Marine Seas + Plate Tectonics).",
+        description="Slow-motion wake-to-wake artificial life ecosystem (v5.0 Continent + Social Ecology + Zoom Viewport).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -5570,16 +6973,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--topology",
         choices=TOPOLOGIES,
         default=DEFAULT_TOPOLOGY,
-        help="World topology: 4-continent archipelago (default, 192x96) or classic toroid (96x48).",
+        help="World topology: archipelago (4-continent, 192x96), continent (huge supercontinent + 5 outer islands, 512x256), or toroid (96x48).",
     )
     p_init.add_argument("--seed", type=int, default=None, help="Deterministic RNG seed.")
     p_init.add_argument("--width", type=int, default=None, help="World width in cells (defaults by topology).")
     p_init.add_argument("--height", type=int, default=None, help="World height in cells (defaults by topology).")
     p_init.add_argument("--pop", type=int, default=None, help="Initial land population (defaults by topology).")
-    p_init.add_argument("--max-pop", type=int, default=None, help="Land population cap (defaults by topology).")
-    p_init.add_argument("--no-marine", action="store_true", help="Disable the marine ecosystem in archipelago mode.")
+    p_init.add_argument("--max-pop", type=int, default=None, help="Land population cap (0 = uncapped food-limited carrying capacity).")
+    p_init.add_argument("--no-marine", action="store_true", help="Disable the marine ecosystem in archipelago/continent mode.")
     p_init.add_argument("--marine-pop", type=int, default=None, help="Initial marine/coastal population.")
-    p_init.add_argument("--marine-max-pop", type=int, default=None, help="Marine population cap.")
+    p_init.add_argument("--marine-max-pop", type=int, default=None, help="Marine population cap (0 = uncapped).")
     p_init.add_argument("--no-tectonics", action="store_true", help="Disable plate tectonics in archipelago mode.")
     p_init.add_argument("--drift-rate", type=float, default=1.0, help="Continental plate drift speed multiplier (default: 1.0).")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing world file.")
@@ -5629,16 +7032,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_step.set_defaults(func=cmd_step)
 
     # view
-    p_view = sub.add_parser("view", help="Render the current terrarium state.")
+    p_view = sub.add_parser("view", help="Render the current terrarium state with optional zoom/pan viewport.")
     p_view.add_argument("--world", default="world.json", help="Path to world JSON file.")
     p_view.add_argument(
         "--heatmap",
         nargs="?",
         const="flora",
         default=None,
-        choices=("flora", "fertility", "biome", "currents", "tectonics"),
-        help="Render a shaded flora (default), fertility, biome, ocean currents, or plate tectonics heatmap.",
+        choices=HEATMAP_MODES,
+        help="Render a shaded flora (default), fertility, biome, ocean currents, plate tectonics, or tribes heatmap.",
     )
+    p_view.add_argument("--zoom", default=None, help="Zoom level ('auto' fits terminal; 1.0 = native 1:1 Braille; >1 = close-up; <1 = macro).")
+    p_view.add_argument("--center", default=None, help="Center world coordinates X,Y (e.g. 256,128).")
+    p_view.add_argument("--focus", default=None, help="Auto-center viewport on a living clade ID (exact or prefix match).")
+    p_view.add_argument("--cols", type=int, default=None, help="Override viewport width in terminal columns.")
+    p_view.add_argument("--rows", type=int, default=None, help="Override viewport height in terminal rows.")
+    p_view.add_argument("--no-fit", action="store_true", help="Disable terminal auto-fit and dump full 1:1 native map.")
     p_view.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     p_view.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
     p_view.add_argument("--ascii", action="store_true", help="Render plain ASCII instead of Braille.")
@@ -5646,7 +7055,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_view.set_defaults(func=cmd_view)
 
     # watch
-    p_watch = sub.add_parser("watch", help="Run a live animated simulation in the terminal.")
+    p_watch = sub.add_parser("watch", help="Run a live animated simulation in the terminal (interactive zoom/pan!).")
     p_watch.add_argument("--world", default="world.json", help="Path to world JSON file (created in memory if absent).")
     p_watch.add_argument("--name", default="Live", help="World name if starting fresh.")
     p_watch.add_argument("--topology", choices=TOPOLOGIES, default=DEFAULT_TOPOLOGY, help="Topology if starting fresh.")
@@ -5655,7 +7064,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--height", type=int, default=None, help="Height if starting fresh.")
     p_watch.add_argument("--fps", type=float, default=12.0, help="Target frames per second.")
     p_watch.add_argument("--ticks-per-frame", type=int, default=1, help="Simulation ticks per frame.")
-    p_watch.add_argument("--max-ticks", type=int, default=None, help="Stop after N ticks (default: run until Ctrl-C).")
+    p_watch.add_argument("--max-ticks", type=int, default=None, help="Stop after N ticks (default: run until Ctrl-C or q).")
     p_watch.add_argument("--save", action="store_true", help="Persist updated world back to --world on exit.")
     p_watch.add_argument("--no-reseed", action="store_true", help="Disable spore-bank recovery.")
     p_watch.add_argument(
@@ -5663,9 +7072,15 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="flora",
         default=None,
-        choices=("flora", "fertility", "biome", "currents", "tectonics"),
-        help="Render a shaded flora (default), fertility, biome, ocean currents, or plate tectonics heatmap.",
+        choices=HEATMAP_MODES,
+        help="Render a shaded flora (default), fertility, biome, currents, tectonics, or tribes heatmap.",
     )
+    p_watch.add_argument("--zoom", default=None, help="Initial zoom level ('auto', 1.0, 2.0, etc.).")
+    p_watch.add_argument("--center", default=None, help="Initial camera center X,Y.")
+    p_watch.add_argument("--focus", default=None, help="Auto-center camera on a living clade ID.")
+    p_watch.add_argument("--cols", type=int, default=None, help="Override viewport width in columns.")
+    p_watch.add_argument("--rows", type=int, default=None, help="Override viewport height in rows.")
+    p_watch.add_argument("--no-fit", action="store_true", help="Disable terminal auto-fit.")
     p_watch.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     p_watch.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
     p_watch.add_argument("--ascii", action="store_true", help="Render plain ASCII instead of Braille.")
