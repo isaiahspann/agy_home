@@ -1123,6 +1123,55 @@ class TestContinentSocialAndViewport(unittest.TestCase):
                     code = T.main(argv)
                 self.assertEqual(code, 0, f"CLI failed for {argv}: {err_buf.getvalue()}")
 
+    def test_narrow_terminal_token_wrapping_and_hud_modes(self) -> None:
+        w = T.TerrariumWorld.create(
+            name="NarrowTest", seed=404, width=192, height=96, init_pop=60,
+            topology="archipelago", marine=True, marine_pop=36, tectonics=True,
+        )
+        w.run_epoch(20)
+        w.total_standoffs = 7
+        w.total_herd_repels = 12
+
+        # Across narrow column widths (52, 62, 76), NO line exceeds cols+2 and NO full-HUD data is truncated with '…'
+        for cols in (50, 60, 74):
+            max_w = cols + 2
+            for hm in (None, "biome", "tribes", "tectonics"):
+                for hud_mode in ("full", "compact", "minimal"):
+                    out = T.render_view(
+                        w,
+                        use_color=True,
+                        heatmap=hm,
+                        fit=True,
+                        cols=cols,
+                        rows=12,
+                        hud=hud_mode,
+                        status_hint="[+/- zoom · wasd pan · h hud · q quit]",
+                    )
+                    plain_lines = [T.ANSI_RE.sub("", ln) for ln in out.splitlines()]
+                    for ln in plain_lines:
+                        self.assertLessEqual(
+                            len(ln), max_w,
+                            f"Line exceeded {max_w} cols ({len(ln)}) for cols={cols} hm={hm} hud={hud_mode}: {ln!r}",
+                        )
+                    plain_full = "\n".join(plain_lines)
+                    self.assertIn("TERRARIUM [NarrowTest]", plain_full)
+                    if hud_mode == "full":
+                        # Verify key wrapped tokens are preserved rather than clipped away
+                        self.assertIn("Continents", plain_full)
+                        self.assertIn("Tectonics", plain_full)
+                        self.assertIn("Traits", plain_full)
+                        self.assertIn("Social", plain_full)
+                        self.assertIn("standoffs:7", plain_full)
+                        self.assertIn("Clades", plain_full)
+                        if hm == "biome":
+                            self.assertIn("Map", plain_full)
+                    elif hud_mode == "compact":
+                        self.assertNotIn("Tectonics", plain_full)
+                        self.assertIn("Clades", plain_full)
+                    else:
+                        self.assertNotIn("Clades", plain_full)
+                        self.assertNotIn("Traits", plain_full)
+
 
 if __name__ == "__main__":
     unittest.main()

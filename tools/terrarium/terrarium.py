@@ -4868,6 +4868,79 @@ def _clip_ansi(text: str, max_cols: int) -> str:
     return "".join(out)
 
 
+def _wrap_ansi_items(
+    prefix: str,
+    items: Sequence[str],
+    max_cols: int,
+    sep: str = "  ",
+    cont_indent: str | None = None,
+) -> list[str]:
+    """Wrap indivisible ANSI-styled chips onto lines <= `max_cols` without mid-token splits.
+
+    Never lets a horizontal line overflow `max_cols`; when `max_cols <= 0`, emits a
+    single joined line. Falls back to `_clip_ansi` only if a single item alone exceeds
+    the available width.
+    """
+    clean_items = [it for it in items if it]
+    if not clean_items:
+        return [_clip_ansi(prefix.rstrip(), max_cols)] if prefix.strip() else []
+    if max_cols <= 0:
+        return [prefix + sep.join(clean_items)]
+
+    pref_w = _visible_len(prefix)
+    if cont_indent is None:
+        # Align continuations cleanly when prefix is a short label, else indent 2 spaces.
+        cont_indent = " " * min(pref_w, 10) if pref_w <= max(4, max_cols // 3) else "  "
+    cont_w = _visible_len(cont_indent)
+    sep_w = _visible_len(sep)
+
+    lines: list[str] = []
+    cur = prefix
+    cur_w = pref_w
+    has_any_on_line = False
+
+    for item in clean_items:
+        item_w = _visible_len(item)
+        if not has_any_on_line:
+            if cur_w + item_w <= max_cols:
+                cur += item
+                cur_w += item_w
+                has_any_on_line = True
+            elif pref_w > cont_w and cont_w + item_w <= max_cols and not lines and prefix.strip():
+                # Label alone on first line, item cleanly indented on next line
+                lines.append(_clip_ansi(prefix.rstrip(), max_cols))
+                cur = cont_indent + item
+                cur_w = cont_w + item_w
+                has_any_on_line = True
+            else:
+                lines.append(_clip_ansi(cur + item, max_cols))
+                cur = cont_indent
+                cur_w = cont_w
+                has_any_on_line = False
+        else:
+            if cur_w + sep_w + item_w <= max_cols:
+                cur += sep + item
+                cur_w += sep_w + item_w
+            else:
+                lines.append(cur)
+                if cont_w + item_w <= max_cols:
+                    cur = cont_indent + item
+                    cur_w = cont_w + item_w
+                    has_any_on_line = True
+                else:
+                    lines.append(_clip_ansi(cont_indent + item, max_cols))
+                    cur = cont_indent
+                    cur_w = cont_w
+                    has_any_on_line = False
+
+    if has_any_on_line:
+        lines.append(cur)
+    return lines
+
+
+HUD_MODES = ("auto", "full", "compact", "minimal")
+
+
 def parse_center_arg(spec: str | None) -> tuple[float, float] | None:
     if not spec:
         return None
@@ -4917,7 +4990,8 @@ def compute_viewport(
         )
 
     term_size = shutil.get_terminal_size(fallback=(100, 34))
-    max_cols = max(20, cols if cols is not None else (term_size.columns - 2))
+    # Leave 2 border columns + 1 right-margin safety column so lines never trigger terminal autowrap
+    max_cols = max(20, cols if cols is not None else (term_size.columns - 3))
     max_rows = max(6, rows if rows is not None else (term_size.lines - hud_rows))
 
     if zoom is None:
@@ -5618,6 +5692,20 @@ def render_heatmap_grid(
     return lines
 
 
+def _resolve_hud_mode(hud: str, for_watch: bool = False) -> str:
+    """Resolve 'auto' HUD density based on terminal height (watch favors compact on short screens)."""
+    if hud in ("full", "compact", "minimal"):
+        return hud
+    if not for_watch:
+        return "full"
+    term_lines = shutil.get_terminal_size(fallback=(100, 34)).lines
+    if term_lines <= 22:
+        return "minimal"
+    if term_lines <= 34:
+        return "compact"
+    return "full"
+
+
 def render_view(
     world: TerrariumWorld,
     use_color: bool = True,
@@ -5631,8 +5719,14 @@ def render_view(
     cols: int | None = None,
     rows: int | None = None,
     status_hint: str | None = None,
+    hud: str = "full",
 ) -> str:
-    """Render full terrarium frame: header, wrap-safe viewport, legend, traits & clade summary."""
+    """Render full terrarium frame with token-wrapped, narrow-terminal-safe HUD sections.
+
+    Every readout & legend line wraps cleanly between logical tokens so narrow terminals
+    scroll vertically without mid-line horizontal wrap glitches or clipped data.
+    """
+    eff_hud = _resolve_hud_mode(hud, for_watch=False)
     vp = (
         viewport
         if viewport is not None
@@ -5653,17 +5747,26 @@ def render_view(
     inner_w = vp.cols
     if cols is not None:
         max_line_w = inner_w + 2
-    elif fit and sys.stdout.isatty():
+    elif fit:
         term_cols = shutil.get_terminal_size(fallback=(100, 34)).columns
-        max_line_w = max(inner_w + 2, term_cols)
+        # Stay strictly inside term_cols - 1 to prevent deferred-wrap glitches on edge columns
+        max_line_w = max(inner_w + 2, term_cols - 1) if sys.stdout.isatty() else max(inner_w + 2, min(term_cols - 1, 98))
     else:
         max_line_w = 0
 
     def style(text: str, code: str) -> str:
         return f"{code}{text}{ANSI_RESET}" if use_color and code else text
 
-    def emit(line: str) -> str:
-        return _clip_ansi(line, max_line_w) if max_line_w > 0 else line
+    def add_wrapped(
+        target: list[str],
+        label: str,
+        items: Sequence[str],
+        sep: str = "  ",
+        label_code: str = ANSI_DIM,
+        cont_indent: str | None = None,
+    ) -> None:
+        pref = style(label, label_code) if label else ""
+        target.extend(_wrap_ansi_items(pref, items, max_line_w, sep=sep, cont_indent=cont_indent))
 
     mode_tag = f" [heatmap:{heatmap}]" if heatmap else ""
     if world.has_ocean:
@@ -5682,155 +5785,190 @@ def render_view(
         a_pop = world.amphibian_pop()
         pop_desc = f"{len(world.creatures)} ({l_pop}L/{m_pop}M" + (f"/{a_pop}A)" if a_pop else ")")
         div_desc = f"H'={h_guild:.2f}L/{world.marine_diversity():.2f}M"
-        food_desc = f"flora {world.mean_flora():.1f} kelp {world.mean_kelp():.1f}"
+        food_desc = f"flora {world.mean_flora():.1f} · kelp {world.mean_kelp():.1f}"
     else:
         pop_desc = str(len(world.creatures))
         div_desc = f"H'={h_guild:.2f}b"
         food_desc = f"flora {world.mean_flora():.1f}/{MAX_FOOD}"
 
-    header = (
-        f"TERRARIUM [{world.name}]{mode_tag} ({topo_tag})  "
-        f"tick {world.tick} (epoch {world.epoch})  "
-        f"{season}  pop {pop_desc}  gen {world.max_generation()}  "
-        f"{div_desc}  {food_desc}"
-    )
+    header_items = [
+        style(f"TERRARIUM [{world.name}]{mode_tag}", ANSI_BOLD),
+        style(f"({topo_tag})", ANSI_DIM),
+        style(f"tick {world.tick} (epoch {world.epoch})", ANSI_BOLD),
+        season,
+        f"pop {pop_desc}",
+        f"gen {world.max_generation()}",
+        div_desc,
+        food_desc,
+    ]
 
     h_bar = "─" * inner_w
     top_border = style(f"┌{h_bar}┐", ANSI_FRAME)
     bot_border = style(f"└{h_bar}┘", ANSI_FRAME)
     side = style("│", ANSI_FRAME)
 
-    out: list[str] = [emit(style(header, ANSI_BOLD)), top_border]
+    out: list[str] = []
+    out.extend(_wrap_ansi_items("", header_items, max_line_w, sep="  ", cont_indent="  "))
+    out.append(top_border)
     for line in grid_lines:
         out.append(f"{side}{line}{side}")
     out.append(bot_border)
 
-    # Viewport coordinate & zoom strip whenever zoomed/panned/macro-fitted
+    # Viewport coordinate & controls strip (wrapped cleanly across lines when narrow)
     if not vp.is_full_native(world) or status_hint:
         vx0 = int(round(vp.x0))
         vy0 = int(round(vp.y0))
         vx1 = min(world.width, int(round(vp.x0 + vp.view_w)))
         vy1 = min(world.height, int(round(vp.y0 + vp.view_h)))
-        vinfo = f"View x:{vx0}..{vx1} y:{vy0}..{vy1}  zoom:{vp.zoom:.2f}x  map:{world.width}x{world.height}"
+        v_items = [
+            style(f"x:{vx0}..{vx1} y:{vy0}..{vy1}", ANSI_DIM),
+            style(f"zoom:{vp.zoom:.2f}x", ANSI_DIM),
+            style(f"map:{world.width}x{world.height}", ANSI_DIM),
+        ]
         if status_hint:
-            vinfo += f"  | {status_hint}"
-        out.append(emit(style(vinfo, ANSI_DIM)))
+            v_items.append(style(status_hint, ANSI_DIM))
+        add_wrapped(out, "View   ", v_items, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
 
-    # Terrestrial guild legend line (or tribe palette legend in tribes heatmap)
+    # Legend block: Land guilds (or Tribes), separate Map Key line for heatmaps, and Ocean guilds
     if heatmap == "tribes":
         t_glyphs = TRIBE_GLYPHS_ASCII if ascii_mode else TRIBE_GLYPHS_UNICODE
         t_parts = [f"{style('H' if ascii_mode else '⌂', ANSI_BOLD)} Den"]
-        for rk, (cid, cnt, rec) in enumerate(world.living_clades()[:6]):
+        max_tribes = 4 if eff_hud == "minimal" else 6
+        for rk, (cid, cnt, rec) in enumerate(world.living_clades()[:max_tribes]):
             sym = style(t_glyphs[rk % len(t_glyphs)], TRIBE_PALETTE[rk % len(TRIBE_PALETTE)])
             t_parts.append(f"{sym} {cid}({cnt},{GUILD_LABELS[rec.guild][0]})")
-        out.append(emit("  ".join(t_parts)))
+        add_wrapped(out, "Tribes ", t_parts, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
     else:
-        legend_parts = []
+        land_parts = []
         for g in LAND_GUILDS:
             if ascii_mode:
                 sym = ASCII_GUILD_GLYPHS[g] if heatmap else g[0].upper()
             else:
                 sym = HEATMAP_GUILD_GLYPHS[g] if heatmap else "●"
             color = HEATMAP_GUILD_COLORS[g] if heatmap else GUILD_COLORS[g]
-            dot = style(sym, color)
-            legend_parts.append(f"{dot} {GUILD_LABELS[g]}:{guilds[g]}")
-        if heatmap in ("biome", "currents", "tectonics"):
-            bchars = HEATMAP_BIOME_CHARS_ASCII if ascii_mode else HEATMAP_BIOME_CHARS_UNICODE
-            rids = (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE, REGION_OROGEN)
-            for rid in rids:
-                legend_parts.append(
-                    f"{style(bchars[rid], HEATMAP_BIOME_COLORS[rid])}{BIOME_PROFILES[rid]['short']}"
-                )
-            if heatmap == "currents":
-                legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_SHELF)}Currents")
-            elif heatmap == "tectonics":
-                legend_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_BOLD)}Drift")
-            elif world.marine:
-                legend_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_SHELF)}Shelf")
-        elif heatmap:
-            ramp = (HEATMAP_CHARS_ASCII if ascii_mode else HEATMAP_CHARS_UNICODE)[1:]
-            palette = HEATMAP_FLORA_COLORS if heatmap == "flora" else HEATMAP_FERTILITY_COLORS
-            styled_ramp = "".join(style(ch, palette[i + 1]) for i, ch in enumerate(ramp))
-            legend_parts.append(f"{styled_ramp} {heatmap.capitalize()}")
-        else:
-            legend_parts.append(f"{style('⣿' if not ascii_mode else ':', ANSI_FLORA)} Flora")
-        out.append(emit("  ".join(legend_parts)))
+            land_parts.append(f"{style(sym, color)} {GUILD_LABELS[g]}:{guilds[g]}")
+        if not heatmap:
+            land_parts.append(f"{style('⣿' if not ascii_mode else ':', ANSI_FLORA)} Flora")
+        add_wrapped(out, "Land   ", land_parts, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
 
-    # Marine guild legend line (when ocean ecosystem is active)
+        # Put heatmap/biome key on its own uncluttered line instead of jamming into Land guilds
+        if heatmap and eff_hud != "minimal":
+            map_parts: list[str] = []
+            if heatmap in ("biome", "currents", "tectonics"):
+                bchars = HEATMAP_BIOME_CHARS_ASCII if ascii_mode else HEATMAP_BIOME_CHARS_UNICODE
+                rids = (REGION_VERDANT, REGION_STEPPE, REGION_HIGHLANDS, REGION_BOREAL, REGION_BRIDGE, REGION_OROGEN)
+                for rid in rids:
+                    map_parts.append(
+                        f"{style(bchars[rid], HEATMAP_BIOME_COLORS[rid])} {BIOME_PROFILES[rid]['short']}"
+                    )
+                if heatmap == "currents":
+                    map_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_SHELF)} Currents")
+                elif heatmap == "tectonics":
+                    map_parts.append(f"{style('→' if not ascii_mode else '>', ANSI_BOLD)} Drift")
+                elif world.marine:
+                    map_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_SHELF)} Shelf")
+            else:
+                ramp = (HEATMAP_CHARS_ASCII if ascii_mode else HEATMAP_CHARS_UNICODE)[1:]
+                palette = HEATMAP_FLORA_COLORS if heatmap == "flora" else HEATMAP_FERTILITY_COLORS
+                styled_ramp = "".join(style(ch, palette[i + 1]) for i, ch in enumerate(ramp))
+                map_parts.append(f"{styled_ramp} {heatmap.capitalize()}")
+            add_wrapped(out, "Map    ", map_parts, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
+
+    # Marine guild legend line (always shown when ocean active, except minimal hides kelp detail)
     if world.marine:
         mg = world.marine_guild_counts()
-        m_parts = ["Ocean "]
+        m_parts = []
         for g in (*MARINE_GUILDS, "amphibian"):
             sym = ASCII_GUILD_GLYPHS[g] if ascii_mode else (HEATMAP_GUILD_GLYPHS[g] if heatmap else ("✦" if g == "amphibian" else "●"))
             color = HEATMAP_GUILD_COLORS[g] if heatmap else GUILD_COLORS[g]
             m_parts.append(f"{style(sym, color)} {GUILD_LABELS[g]}:{mg[g]}")
-        m_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_KELP)} Kelp")
-        out.append(emit("  ".join(m_parts)))
+        if eff_hud != "minimal":
+            m_parts.append(f"{style('≈' if not ascii_mode else '~', ANSI_KELP)} Kelp")
+        add_wrapped(out, "Ocean  ", m_parts, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
 
-    # Per-continent/biome compact strip for archipelago & continent worlds
-    if world.has_ocean:
-        cstats = world.continent_stats()
-        c_bits = []
-        for cid in CONTINENT_IDS:
-            st = cstats[cid]
-            gc = st["guilds"]
-            c_bits.append(
-                f"{st['short']}:{st['pop']}({gc['grazer']}G/{gc['nomad']}N/{gc['omnivore']}O/{gc['hunter']}H)"
-            )
-        beta = world.continental_beta_diversity()
-        label = "Continents  " if world.topology == "archipelago" else "Regions  "
-        out.append(emit(label + "  ".join(c_bits) + f"  | xings:{world.total_crossings}  β:{beta:.2f}"))
+    if eff_hud == "minimal":
+        return "\n".join(out)
 
-    # Tectonics compact strip when plate tectonics is active
-    if world.tectonics and world.tectonics_state is not None:
-        ts = world.tectonics_state
-        p_bits = []
-        for cid in CONTINENT_IDS:
-            p = ts.plates[cid]
-            comp, _ = vector_compass(p.vx, p.vy)
-            short = BIOME_PROFILES[cid]["short"][:3]
-            p_bits.append(f"{short}({p.ix:+d},{p.iy:+d}){comp}")
-        out.append(
-            emit(
-                f"Tectonics  drift:{ts.total_drift_distance():.1f}t  "
-                f"bridges:{ts.intact_bridge_count()}/{len(BRIDGE_PAIRS)}  "
-                f"isles:{len(ts.calved_islands)}  "
-                f"collisions:{len(ts.active_collisions)}  "
-                f"[{' '.join(p_bits)}]"
-            )
-        )
+    # Full-HUD regional & tectonic readouts
+    if eff_hud == "full":
+        if world.has_ocean:
+            cstats = world.continent_stats()
+            c_bits = []
+            for cid in CONTINENT_IDS:
+                st = cstats[cid]
+                gc = st["guilds"]
+                c_bits.append(
+                    f"{st['short']}:{st['pop']}({gc['grazer']}G/{gc['nomad']}N/{gc['omnivore']}O/{gc['hunter']}H)"
+                )
+            beta = world.continental_beta_diversity()
+            c_bits.append(f"xings:{world.total_crossings}")
+            c_bits.append(f"β:{beta:.2f}")
+            label = "Continents " if world.topology == "archipelago" else "Regions "
+            add_wrapped(out, label, c_bits, sep="  ", label_code=ANSI_DIM, cont_indent="  ")
 
-    # Mean trait summary (+ social ecology tally when active)
-    trait_line = (
-        f"Traits  diet:{traits['diet']:.2f}  speed:{traits['speed']:.2f}  "
-        f"size:{traits['size']:.2f}  sense:{traits['sense']:.2f}  "
-        f"social:{traits['social']:.2f}  mut:{traits['mut_rate']:.2f}  "
-        f"carrion:{len(world.carrion)}"
-    )
-    if world.total_standoffs or world.total_herd_repels or world.total_pack_kills or world.total_skirmishes:
-        trait_line += (
-            f"  | Social so:{world.total_standoffs} rep:{world.total_herd_repels} "
-            f"pk:{world.total_pack_kills} sk:{world.total_skirmishes}"
-        )
-    elif world.marine and world.marine_pop() > 0:
-        mt = world.mean_marine_traits()
-        trait_line += f"  | Sea diet:{mt['diet']:.2f} spd:{mt['speed']:.2f} sz:{mt['size']:.2f}"
-    out.append(emit(trait_line))
+        if world.tectonics and world.tectonics_state is not None:
+            ts = world.tectonics_state
+            t_bits = [
+                f"drift:{ts.total_drift_distance():.1f}t",
+                f"bridges:{ts.intact_bridge_count()}/{len(BRIDGE_PAIRS)}",
+                f"isles:{len(ts.calved_islands)}",
+                f"collisions:{len(ts.active_collisions)}",
+            ]
+            for cid in CONTINENT_IDS:
+                p = ts.plates[cid]
+                comp, _ = vector_compass(p.vx, p.vy)
+                short = BIOME_PROFILES[cid]["short"][:3]
+                t_bits.append(f"{short}({p.ix:+d},{p.iy:+d}){comp}")
+            add_wrapped(out, "Tectonics ", t_bits, sep="  ", label_code=ANSI_DIM, cont_indent="  ")
 
-    # Top living clades
-    top_clades = world.living_clades()[:5]
+        # Mean trait summary (cleanly separated from social ecology!)
+        trait_bits = [
+            f"diet:{traits['diet']:.2f}",
+            f"speed:{traits['speed']:.2f}",
+            f"size:{traits['size']:.2f}",
+            f"sense:{traits['sense']:.2f}",
+            f"social:{traits['social']:.2f}",
+            f"mut:{traits['mut_rate']:.2f}",
+            f"carrion:{len(world.carrion)}",
+        ]
+        add_wrapped(out, "Traits ", trait_bits, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
+
+        if world.total_standoffs or world.total_herd_repels or world.total_pack_kills or world.total_skirmishes:
+            social_bits = [
+                f"standoffs:{world.total_standoffs}",
+                f"repels:{world.total_herd_repels}",
+                f"pack-kills:{world.total_pack_kills}",
+                f"skirmishes:{world.total_skirmishes}",
+            ]
+            add_wrapped(out, "Social ", social_bits, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
+        elif world.marine and world.marine_pop() > 0:
+            mt = world.mean_marine_traits()
+            sea_bits = [
+                f"diet:{mt['diet']:.2f}",
+                f"spd:{mt['speed']:.2f}",
+                f"sz:{mt['size']:.2f}",
+            ]
+            add_wrapped(out, "Sea    ", sea_bits, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
+
+    # Top living clades (compact shows top 3, full shows top 5)
+    top_n = 3 if eff_hud == "compact" else 5
+    top_clades = world.living_clades()[:top_n]
     if top_clades:
         clade_bits = [
-            f"{cid}({cnt}, {GUILD_LABELS[rec.guild][0]})"
+            f"{cid}({cnt},{GUILD_LABELS[rec.guild][0]})"
             for cid, cnt, rec in top_clades
         ]
-        out.append(emit("Clades  " + "  ".join(clade_bits)))
+        add_wrapped(out, "Clades ", clade_bits, sep="  ", label_code=ANSI_DIM, cont_indent="       ")
 
-    # Population sparkline
-    if show_sparkline and len(world.history) >= 2:
+    # Population sparkline (full HUD, auto-sized to stay strictly inside max_line_w)
+    if eff_hud == "full" and show_sparkline and len(world.history) >= 2:
         pops = [snap["pop"] for snap in world.history]
-        spark = sparkline(pops, width=max(10, min(inner_w - 16, 48)))
-        out.append(emit(f"Pop trend [{min(pops)}..{max(pops)}] {spark}"))
+        prefix = f"Pop trend [{min(pops)}..{max(pops)}] "
+        avail_w = (max_line_w - len(prefix)) if max_line_w > 0 else (inner_w - 16)
+        spark_w = max(8, min(avail_w, 48))
+        spark = sparkline(pops, width=spark_w)
+        line = prefix + spark
+        out.append(_clip_ansi(line, max_line_w) if max_line_w > 0 else line)
 
     return "\n".join(out)
 
@@ -6355,7 +6493,7 @@ def cmd_enable_tectonics(args: argparse.Namespace) -> int:
         f"Enabled plate tectonics in '{world.name}' at tick {world.tick} "
         f"(drift_rate={ts.drift_rate:.2f}x, interval={ts.tectonic_interval}) -> {world_path}"
     )
-    print(render_view(world, use_color=use_color, ascii_mode=args.ascii, heatmap="tectonics"))
+    print(render_view(world, use_color=use_color, ascii_mode=args.ascii, heatmap="tectonics", fit=True))
     return 0
 
 
@@ -6400,7 +6538,7 @@ def cmd_seed_marine(args: argparse.Namespace) -> int:
         f"Seeded marine ecosystem in '{world.name}' at tick {world.tick}: "
         f"+{sum(spawned.values())} ocean/coastal organisms -> {world_path}"
     )
-    print(render_view(world, use_color=use_color, ascii_mode=args.ascii))
+    print(render_view(world, use_color=use_color, ascii_mode=args.ascii, fit=True))
     return 0
 
 
@@ -6472,6 +6610,7 @@ def cmd_view(args: argparse.Namespace) -> int:
             center=center,
             cols=args.cols,
             rows=args.rows,
+            hud=args.hud,
         )
     )
     return 0
@@ -6543,7 +6682,9 @@ def cmd_watch(args: argparse.Namespace) -> int:
     cx = world.width * 0.5 if center is None else center[0]
     cy = world.height * 0.5 if center is None else center[1]
     mode_cycle: list[str | None] = [None, "biome", "tribes", "flora", "fertility", "currents", "tectonics"]
+    hud_cycle: list[str] = ["full", "compact", "minimal"]
     cur_mode: str | None = args.heatmap
+    cur_hud: str = _resolve_hud_mode(args.hud, for_watch=True)
     paused = False
     ran_ticks = 0
 
@@ -6566,6 +6707,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
                         break
                     world.step_tick(allow_reseed=not args.no_reseed)
                     ran_ticks += 1
+            hud_reserve = {"minimal": 8, "compact": 12, "full": 18}.get(cur_hud, 14)
             vp = compute_viewport(
                 world,
                 zoom=zoom_val,
@@ -6573,9 +6715,10 @@ def cmd_watch(args: argparse.Namespace) -> int:
                 cols=args.cols,
                 rows=args.rows,
                 fit=(not args.no_fit),
+                hud_rows=hud_reserve,
             )
             hint = (
-                f"{'PAUSED ' if paused else ''}[+/- zoom, wasd/arrows pan, 0 fit, m mode, p pause, q quit]"
+                f"{'PAUSED ' if paused else ''}[+/- zoom · wasd/arrows pan · 0 fit · m mode · h hud:{cur_hud} · p pause · q quit]"
                 if interactive
                 else None
             )
@@ -6586,10 +6729,15 @@ def cmd_watch(args: argparse.Namespace) -> int:
                 heatmap=cur_mode,
                 viewport=vp,
                 fit=(not args.no_fit),
+                cols=args.cols,
+                rows=args.rows,
                 status_hint=hint,
+                hud=cur_hud,
             )
             if is_tty:
-                sys.stdout.write("\033[H" + frame + "\033[J\n")
+                # Append clear-to-EOL (\033[K) on every line to prevent ghost chars on resize/mode switch
+                clean_frame = "\033[K\n".join(frame.splitlines()) + "\033[K"
+                sys.stdout.write("\033[H" + clean_frame + "\033[J\n")
             else:
                 sys.stdout.write(frame + "\n\n")
             sys.stdout.flush()
@@ -6623,6 +6771,9 @@ def cmd_watch(args: argparse.Namespace) -> int:
                     elif key in ("m", "M"):
                         idx_m = mode_cycle.index(cur_mode) if cur_mode in mode_cycle else 0
                         cur_mode = mode_cycle[(idx_m + 1) % len(mode_cycle)]
+                    elif key in ("h", "H"):
+                        idx_h = hud_cycle.index(cur_hud) if cur_hud in hud_cycle else 0
+                        cur_hud = hud_cycle[(idx_h + 1) % len(hud_cycle)]
                     elif key in ("p", "P", " "):
                         paused = not paused
             elif wait_s > 0:
@@ -7047,6 +7198,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_view.add_argument("--focus", default=None, help="Auto-center viewport on a living clade ID (exact or prefix match).")
     p_view.add_argument("--cols", type=int, default=None, help="Override viewport width in terminal columns.")
     p_view.add_argument("--rows", type=int, default=None, help="Override viewport height in terminal rows.")
+    p_view.add_argument("--hud", choices=HUD_MODES, default="auto", help="HUD density: auto (full in view), full, compact, or minimal.")
     p_view.add_argument("--no-fit", action="store_true", help="Disable terminal auto-fit and dump full 1:1 native map.")
     p_view.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     p_view.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
@@ -7080,6 +7232,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--focus", default=None, help="Auto-center camera on a living clade ID.")
     p_watch.add_argument("--cols", type=int, default=None, help="Override viewport width in columns.")
     p_watch.add_argument("--rows", type=int, default=None, help="Override viewport height in rows.")
+    p_watch.add_argument("--hud", choices=HUD_MODES, default="auto", help="HUD density: auto (compact on short screens), full, compact, or minimal (press h live to cycle).")
     p_watch.add_argument("--no-fit", action="store_true", help="Disable terminal auto-fit.")
     p_watch.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     p_watch.add_argument("--force-color", action="store_true", help="Force ANSI colors.")
